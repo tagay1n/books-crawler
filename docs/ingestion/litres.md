@@ -79,10 +79,16 @@ upload receipts. Historical completion counts alone do not qualify a file for
 publication. An unverified or missing output can be rebuilt by `run`;
 `publish` uses existing verified outputs or reconciles already uploaded objects.
 
+Publication checks for missing upstream metadata in batches. It acquires a
+per-document lock only for missing rows identified by that check, then uses
+the same insert-only operation under the lock.
+
 ## Source-specific limits and evidence
 
-Catalog completion requires native pagination evidence; missing cards or repeated
-batches are errors. Candidate search checkpoints completed pages and restarts a
+Catalog discovery checkpoints each page's books and pagination cursor together.
+An interrupted page is checked again on the next run. Completion requires native
+pagination evidence; missing cards or repeated batches are errors. Candidate
+search checkpoints completed pages and restarts a
 completed campaign on the next invocation. Browser navigation has page-load
 timeouts and deadline checks, but browser-internal traffic is not byte-accounted.
 Authenticated acquisition and browser fallback require live verification with a

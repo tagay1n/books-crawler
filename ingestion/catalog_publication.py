@@ -2,6 +2,7 @@
 from sqlalchemy import bindparam, text
 from sqlalchemy.dialects.postgresql import JSONB
 
+from .database import transaction
 from .state import now
 
 
@@ -48,6 +49,24 @@ def insert_upstream_metadata(operation, metadata):
     """Fill a missing row for a known catalog document."""
     with operation.transaction() as connection:
         return _insert_upstream_metadata(connection, operation.md5, metadata)
+
+
+def missing_upstream_metadata(database_url, md5s):
+    """Find live catalog documents eligible for a metadata backfill."""
+    md5s = sorted(set(md5s))
+    if not md5s:
+        return set()
+    statement = text("""
+        SELECT d.md5 FROM monocorpus.catalog_documents d
+        JOIN monocorpus.downloaded_documents r ON r.md5=decode(d.md5, 'hex')
+        WHERE d.md5 IN :md5s
+          AND NOT EXISTS (SELECT 1 FROM monocorpus.library_upstream_metadata m WHERE m.md5=d.md5)
+    """).bindparams(bindparam('md5s', expanding=True))
+    missing = set()
+    with transaction(database_url) as connection:
+        for start in range(0, len(md5s), 250):
+            missing.update(connection.scalars(statement, {'md5s': md5s[start:start + 250]}))
+    return missing
 
 
 def _registered(connection, md5):

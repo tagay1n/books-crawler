@@ -92,9 +92,9 @@ def discover(runtime, items):
     from .litres_utils import get_hash
     mode = runtime.options.mode
     if mode in {'catalog', 'all'}:
-        scan = runtime.manifest.data.setdefault('litres_catalog', {'next_page': 1, 'complete': False})
-        if scan['complete']:
-            scan.update(next_page=1, complete=False, batches=[])
+        scan = runtime.manifest.data.get('litres_catalog')
+        if scan is None or scan['complete']:
+            scan = {'next_page': 1, 'complete': False, 'batches': []}
         resolver = index._ReaderContentTypeResolver()
         try:
             for _ in runtime.progress.track(range(runtime.settings.max_pages), "Catalog pages"):
@@ -109,20 +109,23 @@ def discover(runtime, items):
                     runtime.progress.emit('catalog_cards_missing', page=page)
                     raise ValueError('Catalog cards missing; cannot establish catalog completion')
                 fingerprint = hashlib.sha256(json.dumps([b['url'] for b in parsed]).encode()).hexdigest()
-                if fingerprint in scan.setdefault('batches', []):
+                batches = scan.get('batches', [])
+                if fingerprint in batches:
                     runtime.progress.emit('catalog_page_repeated', page=page)
                     raise ValueError('Repeated Litres catalog page')
+                page_items = {}
                 for book in runtime.progress.track(parsed, 'Catalog books on page'):
                     key = get_hash(book['url'])
-                    items[key] = index._merge_book_details(items.get(key, {}), book, resolver)
-                    commit(runtime, {key: items[key]})
-                scan['batches'].append(fingerprint)
-                scan['next_page'] += 1
+                    existing = page_items.get(key, items.get(key, {})).copy()
+                    page_items[key] = index._merge_book_details(existing, book, resolver)
                 # Use explicit native next-page evidence, never the legacy fixed page count.
                 next_page = any(f'page={page + 1}' in a.get('href', '') for a in soup.select('a[href]'))
-                scan['complete'] = not next_page
+                scan = {**scan, 'batches': [*batches, fingerprint],
+                        'next_page': page + 1, 'complete': not next_page}
+                runtime.manifest.data['litres_catalog'] = scan
+                items.update(page_items)
+                commit(runtime, page_items)
                 runtime.summary['pages'] += 1
-                runtime.manifest.checkpoint()
                 if scan['complete']:
                     break
             if not scan['complete']:

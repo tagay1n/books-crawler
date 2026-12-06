@@ -247,6 +247,26 @@ def publish(settings, data, directory, save, summary, budget, *, available_only=
     catalog_url = settings.source_options['database_url']
     target = destination(settings)
     states = data.setdefault('publications', {})
+    keys = data['records'].keys() if record_keys is None else tuple(record_keys)
+    backfill = {}
+    for key in keys:
+        steps = states.get(key, {})
+        if steps.get('status') not in TERMINAL or not steps.get('md5'):
+            continue
+        item = _item(data['records'][key])
+        if _matches(steps, _output(item), target, catalog_url) and (metadata := _metadata(item)):
+            backfill[key] = metadata
+    missing = set()
+    if backfill:
+        budget.check()
+        try:
+            missing = catalog.missing_upstream_metadata(catalog_url, (states[key]['md5'] for key in backfill))
+        except RuntimeError as error:
+            from .run_logging import error_fields
+            failure = error_fields(error)
+            summary.setdefault('errors', []).append({'stage': 'upstream_metadata', **failure})
+            if progress is not None:
+                progress.emit('upstream_metadata_lookup_failed', **failure)
     with ExitStack() as resources:
         client = None
 
@@ -257,7 +277,6 @@ def publish(settings, data, directory, save, summary, budget, *, available_only=
                 resources.callback(client.close)
             return client
 
-        keys = data['records'] if record_keys is None else record_keys
         if progress is not None and record_keys is None:
             keys = progress.track(keys, 'Books checked for publication')
         for key in keys:
@@ -267,18 +286,18 @@ def publish(settings, data, directory, save, summary, budget, *, available_only=
                 continue
             steps = states.get(key, {})
             matches = _matches(steps, output, target, catalog_url)
-            metadata = _metadata(item)
             can_reconcile = bool(matches and steps.get('objects'))
             path = Path(output['path'])
             if not path.is_absolute():
                 path = directory / path
             try:
                 if matches and steps['status'] in TERMINAL:
-                    if metadata is not None and steps.get('md5'):
+                    if key in backfill and steps['md5'] in missing:
                         budget.check()
                         with document_operation(catalog_url, steps['md5']) as operation:
-                            if catalog.insert_upstream_metadata(operation, metadata):
+                            if catalog.insert_upstream_metadata(operation, backfill[key]):
                                 summary['upstream_metadata_saved'] = summary.get('upstream_metadata_saved', 0) + 1
+                                missing.discard(steps['md5'])
                     continue
                 if output.get('complete') is not True:
                     summary['awaiting_full_verification'] = summary.get('awaiting_full_verification', 0) + 1
@@ -316,7 +335,7 @@ def publish(settings, data, directory, save, summary, budget, *, available_only=
                         states[key] = steps
                         save()
                         status, metadata_saved = _finish(
-                            get_client, operation, steps, paths, metadata, budget, save)
+                            get_client, operation, steps, paths, _metadata(item), budget, save)
                         if metadata_saved:
                             summary['upstream_metadata_saved'] = summary.get('upstream_metadata_saved', 0) + 1
                         steps['status'] = status
