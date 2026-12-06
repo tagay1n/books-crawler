@@ -36,7 +36,8 @@ def _insert_upstream_metadata(connection, md5, metadata):
     statement = text("""
         INSERT INTO monocorpus.library_upstream_metadata(md5,payload_json)
         SELECT :md5, :payload
-        WHERE EXISTS (SELECT 1 FROM monocorpus.downloaded_documents WHERE md5=decode(:md5,'hex'))
+        WHERE EXISTS (SELECT 1 FROM monocorpus.catalog_documents WHERE md5=:md5)
+          AND EXISTS (SELECT 1 FROM monocorpus.downloaded_documents WHERE md5=decode(:md5,'hex'))
         ON CONFLICT(md5) DO NOTHING
         RETURNING md5
     """).bindparams(bindparam('payload', type_=JSONB))
@@ -49,13 +50,18 @@ def insert_upstream_metadata(operation, metadata):
         return _insert_upstream_metadata(connection, operation.md5, metadata)
 
 
+def _registered(connection, md5):
+    return connection.scalar(text("""
+        SELECT EXISTS (SELECT 1 FROM monocorpus.downloaded_documents WHERE md5=decode(:md5,'hex'))
+    """), {'md5': md5})
+
+
 def register_document(operation, steps, metadata, *, mime_type="application/pdf"):
     """Preserve existing catalog decisions and commit metadata, locations and MD5 together."""
     s3 = steps['s3']
     md5 = operation.md5
     with operation.transaction() as connection:
-        exists = connection.scalar(text("SELECT EXISTS (SELECT 1 FROM monocorpus.downloaded_documents WHERE md5=decode(:md5,'hex'))"), {'md5': md5})
-        if exists:
+        if _registered(connection, md5):
             return False, False
         payload = {'md5': md5, 'mime_type': mime_type,
                    'full': True, 'sharing_restricted': False, 'document_url': s3['url'],
@@ -70,4 +76,6 @@ def register_document(operation, steps, metadata, *, mime_type="application/pdf"
                 'document', :payload, ARRAY['md5']::text[], ARRAY[]::text[])
         """).bindparams(bindparam('payload', type_=JSONB))
         connection.execute(statement, {'payload': payload})
+        if not _registered(connection, md5):
+            raise RuntimeError('Catalog document registration did not add its MD5 to the registry')
         return True, _insert_upstream_metadata(connection, md5, metadata)

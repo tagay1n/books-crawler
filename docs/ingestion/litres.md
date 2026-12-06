@@ -64,10 +64,16 @@ during discovery and acquisition. This uses the existing HTTP responses and
 browser pages. `litres metadata` still fetches details explicitly for books
 that a normal run skips. Both paths save details in the ingestion database.
 
-The crawler verifies Backblaze objects before registering a document in the
-catalog. When book-page details are available, publication inserts upstream
-metadata for a verified MD5 only if the catalog row is missing. This also applies
-to already-published and duplicate documents without uploading their files again.
+Under the shared per-MD5 lock, a registry hit is recorded as a duplicate
+without another upload. For new documents, the crawler checkpoints verified
+Backblaze objects before registering the document and its hash in one catalog
+transaction. A retry can reconcile a completed catalog commit using that
+checkpoint, even if the local file is gone. Older pending checkpoints without
+verified receipts treat a registry hit as a duplicate.
+
+When book-page details are available for a live catalog document, publication
+inserts upstream metadata for a verified MD5 only if that metadata row is
+missing. This also applies to already-published and duplicate documents.
 Existing rows are preserved. Ingestion PostgreSQL stores retry state and
 upload receipts. Historical completion counts alone do not qualify a file for
 publication. An unverified or missing output can be rebuilt by `run`;

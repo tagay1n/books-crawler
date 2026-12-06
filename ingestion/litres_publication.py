@@ -208,12 +208,13 @@ def _metadata(item):
     return details
 
 
-def _finish(get_client, operation, steps, paths, metadata, budget, *, recovering):
+def _finish(get_client, operation, steps, paths, metadata, budget, save):
     status = catalog.document_status(operation, steps, require_yandex=False, require_upstream=False)
     if status != 'new':
         saved = metadata is not None and catalog.insert_upstream_metadata(operation, metadata)
-        return (status if recovering else 'duplicate'), saved
+        return (status if steps.get('verified_objects') else 'duplicate'), saved
     client = get_client()
+    verified_objects = []
     for info in steps['objects']:
         budget.check()
         args = (info['bucket'], info['key'])
@@ -227,8 +228,12 @@ def _finish(get_client, operation, steps, paths, metadata, budget, *, recovering
         else:
             verified = publication.verify_or_upload_object(
                 client, *args, path, *hashes, info['mime'], before_upload=operation.check)
-        if info is steps['objects'][-1]:
-            steps['s3'] = verified
+        verified_objects.append(verified)
+    steps['verified_objects'] = verified_objects
+    steps['s3'] = verified_objects[-1]
+    steps.pop('awaiting_inputs', None)
+    save()
+    budget.check()
     operation.check()
     created, saved = catalog.register_document(
         operation, steps, metadata, mime_type=steps['objects'][-1]['mime'])
@@ -263,7 +268,7 @@ def publish(settings, data, directory, save, summary, budget, *, available_only=
             steps = states.get(key, {})
             matches = _matches(steps, output, target, catalog_url)
             metadata = _metadata(item)
-            recovering = bool(matches and steps.get('objects'))
+            can_reconcile = bool(matches and steps.get('objects'))
             path = Path(output['path'])
             if not path.is_absolute():
                 path = directory / path
@@ -278,7 +283,7 @@ def publish(settings, data, directory, save, summary, budget, *, available_only=
                 if output.get('complete') is not True:
                     summary['awaiting_full_verification'] = summary.get('awaiting_full_verification', 0) + 1
                     continue
-                if not path.is_file() and not recovering:
+                if not path.is_file() and not can_reconcile:
                     if not available_only:
                         summary['awaiting_inputs'] = summary.get('awaiting_inputs', 0) + 1
                     continue
@@ -292,7 +297,7 @@ def publish(settings, data, directory, save, summary, budget, *, available_only=
                                 raise MissingInputs('Finalized LitRes output hash has changed')
                             prepared = _prepare(path, item, target, Path(temp), settings.max_derived_pdf_bytes)
                         except MissingInputs:
-                            if not recovering:
+                            if not can_reconcile:
                                 states[key] = dict(status='pending', source_sha256=output['sha256'],
                                                    destination=target, catalog=_catalog_identity(catalog_url),
                                                    awaiting_inputs=True)
@@ -302,15 +307,16 @@ def publish(settings, data, directory, save, summary, budget, *, available_only=
                         objects = [info for _, info in prepared]
                         paths = {(info['bucket'], info['key']): local for local, info in prepared}
                         document = objects[-1]
-                        steps = dict(status='pending', source_sha256=output['sha256'],
-                                     destination=target, catalog=_catalog_identity(catalog_url),
-                                     md5=document['md5'], objects=objects,
-                                     s3={'url': f"{target['endpoint_url'].rstrip('/')}/{document['bucket']}/{document['key']}"})
+                        if not can_reconcile or steps['objects'] != objects:
+                            steps = dict(status='pending', source_sha256=output['sha256'],
+                                         destination=target, catalog=_catalog_identity(catalog_url),
+                                         md5=document['md5'], objects=objects,
+                                         s3={'url': f"{target['endpoint_url'].rstrip('/')}/{document['bucket']}/{document['key']}"})
                     with document_operation(catalog_url, steps['md5']) as operation:
                         states[key] = steps
                         save()
                         status, metadata_saved = _finish(
-                            get_client, operation, steps, paths, metadata, budget, recovering=recovering)
+                            get_client, operation, steps, paths, metadata, budget, save)
                         if metadata_saved:
                             summary['upstream_metadata_saved'] = summary.get('upstream_metadata_saved', 0) + 1
                         steps['status'] = status

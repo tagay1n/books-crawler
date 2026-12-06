@@ -156,11 +156,11 @@ document deletions never remove registry entries. The narrow security-definer
 function fixes its search path and fully qualifies registry access; public direct
 execution is revoked. The preexisting catalog privacy trigger remains intact.
 
-This guarantees catalog-to-registry transactionality; external S3/Yandex uploads
-still require their own recovery handling. No synchronization workflow is needed.
-Crawler duplicate lookup remains a separate, unimplemented integration. Lookups
-will use the catalog connection, not processing-state storage. Existing per-source
-progress, metadata and publication receipts remain unchanged.
+LitRes and Milli Kitaphana check this registry under the shared per-MD5 catalog
+lock before uploading. The catalog insert and registry entry commit together.
+The separate progress database stores pending hashes and verified upload
+receipts; a retry uses them to reconcile a catalog commit that was followed by
+a failed progress save. Historical registry entries still suppress uploads.
 
 The original baseline import contained 71,755 distinct valid hashes with zero
 missing entries and zero additions on a repeat import. The subsequent move copies
