@@ -196,16 +196,24 @@ def _prepare(path, item, target, temp, max_bytes):
 
 
 def _metadata(item):
-    raw = item.get('metadata') or {}
+    raw = item.get('metadata')
+    if not isinstance(raw, dict):
+        return None
     fields = ('publisher', 'isbn', 'publish_date', 'created_by', 'summary', 'age_limit', 'properties_raw')
-    return {**{field: raw[field] for field in fields if field in raw},
-            **{field: item[field] for field in ('title', 'author', 'url', 'litres_language') if field in item}}
+    details = {field: raw[field] for field in fields if raw.get(field)}
+    if not details:
+        return None
+    details.update({field: item[field] for field in ('title', 'author', 'url', 'litres_language')
+                    if item.get(field)})
+    return details
 
 
-def _finish(client, operation, steps, paths, item, budget, *, recovering):
-    status = catalog.document_status(operation, steps, require_yandex=False)
+def _finish(get_client, operation, steps, paths, metadata, budget, *, recovering):
+    status = catalog.document_status(operation, steps, require_yandex=False, require_upstream=False)
     if status != 'new':
-        return status if recovering else 'duplicate'
+        saved = metadata is not None and catalog.insert_upstream_metadata(operation, metadata)
+        return (status if recovering else 'duplicate'), saved
+    client = get_client()
     for info in steps['objects']:
         budget.check()
         args = (info['bucket'], info['key'])
@@ -215,15 +223,18 @@ def _finish(client, operation, steps, paths, item, budget, *, recovering):
             verified = publication.object_info(client, *args, *hashes)
             if verified is None:
                 steps['awaiting_inputs'] = True
-                return 'pending'
+                return 'pending', False
         else:
             verified = publication.verify_or_upload_object(
                 client, *args, path, *hashes, info['mime'], before_upload=operation.check)
         if info is steps['objects'][-1]:
             steps['s3'] = verified
     operation.check()
-    return 'complete' if catalog.register_document(
-        operation, steps, _metadata(item), mime_type=steps['objects'][-1]['mime']) else 'duplicate'
+    created, saved = catalog.register_document(
+        operation, steps, metadata, mime_type=steps['objects'][-1]['mime'])
+    if not created and metadata is not None:
+        saved = catalog.insert_upstream_metadata(operation, metadata)
+    return ('complete' if created else 'duplicate'), saved
 
 
 def publish(settings, data, directory, save, summary, budget, *, available_only=False,
@@ -233,6 +244,14 @@ def publish(settings, data, directory, save, summary, budget, *, available_only=
     states = data.setdefault('publications', {})
     with ExitStack() as resources:
         client = None
+
+        def get_client():
+            nonlocal client
+            if client is None:
+                client = publication.create_client(settings)
+                resources.callback(client.close)
+            return client
+
         for key in data['records'] if record_keys is None else record_keys:
             item = _item(data['records'][key])
             output = _output(item)
@@ -240,13 +259,19 @@ def publish(settings, data, directory, save, summary, budget, *, available_only=
                 continue
             steps = states.get(key, {})
             matches = _matches(steps, output, target, catalog_url)
-            if matches and steps['status'] in TERMINAL:
-                continue
+            metadata = _metadata(item)
             recovering = bool(matches and steps.get('objects'))
             path = Path(output['path'])
             if not path.is_absolute():
                 path = directory / path
             try:
+                if matches and steps['status'] in TERMINAL:
+                    if metadata is not None and steps.get('md5'):
+                        budget.check()
+                        with document_operation(catalog_url, steps['md5']) as operation:
+                            if catalog.insert_upstream_metadata(operation, metadata):
+                                summary['upstream_metadata_saved'] = summary.get('upstream_metadata_saved', 0) + 1
+                    continue
                 if output.get('complete') is not True:
                     summary['awaiting_full_verification'] = summary.get('awaiting_full_verification', 0) + 1
                     continue
@@ -281,10 +306,10 @@ def publish(settings, data, directory, save, summary, budget, *, available_only=
                     with document_operation(catalog_url, steps['md5']) as operation:
                         states[key] = steps
                         save()
-                        if client is None:
-                            client = publication.create_client(settings)
-                            resources.callback(client.close)
-                        status = _finish(client, operation, steps, paths, item, budget, recovering=recovering)
+                        status, metadata_saved = _finish(
+                            get_client, operation, steps, paths, metadata, budget, recovering=recovering)
+                        if metadata_saved:
+                            summary['upstream_metadata_saved'] = summary.get('upstream_metadata_saved', 0) + 1
                         steps['status'] = status
                         if status in TERMINAL:
                             steps.pop('awaiting_inputs', None)

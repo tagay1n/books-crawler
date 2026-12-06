@@ -1,6 +1,7 @@
 """Litres implementation of the shared local and publication stages."""
 from .runtime_config import bound_runtime, option as operational_option
 import contextlib
+from functools import partial
 import hashlib
 import os
 import json
@@ -143,6 +144,7 @@ def media_nodes(value):
 def acquire(runtime, items, recheck):
     from . import litres_pdf as pdf, litres_text as text, litres_utils as utils
     from .litres_pdf_config import _get_pdf_browser_headless
+    from .litres_metadata import capture_book_page_metadata
     selected = []
     for key, book in items.items():
         if book.get('imported_acquisition_complete') and not recheck:
@@ -169,7 +171,9 @@ def acquire(runtime, items, recheck):
                     shutil.rmtree(runtime.directory / 'images' / str(book.get('file_id', 'missing')), ignore_errors=True)
                 with utils.create_driver(headless=_get_pdf_browser_headless()) as driver:
                     session = runtime.session()
-                    book['file_id'], book['full_pdf'] = pdf._get_file_id(book['url'], session=session, driver=driver)
+                    book['file_id'], book['full_pdf'] = pdf._get_file_id(
+                        book['url'], session=session, driver=driver,
+                        capture=partial(capture_book_page_metadata, book))
                     book['ext'] = pdf._get_page_extensions(book['file_id'], session=session, driver=driver)
                     pdf.download_page_images(book['file_id'], book['ext'], session=session, driver=driver, book_page_url=book['url'])
                 paths = list((runtime.directory / 'images' / str(book['file_id'])).glob('*.png'))

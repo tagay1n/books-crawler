@@ -5,7 +5,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from .state import now
 
 
-def document_status(operation, steps, *, require_yandex=True):
+def document_status(operation, steps, *, require_yandex=True, require_upstream=True):
     """Decide new/duplicate/our recovered publication in one database snapshot."""
     yandex, s3 = steps.get('yandex'), steps.get('s3')
     yandex = yandex if isinstance(yandex, dict) else {}
@@ -23,10 +23,30 @@ def document_status(operation, steps, *, require_yandex=True):
                     SELECT 1 FROM monocorpus.catalog_locations y
                     WHERE y.md5=:md5 AND y.provider='yandex' AND y.purpose='source'
                       AND y.source_path=:path
-                )) AND EXISTS (SELECT 1 FROM monocorpus.library_upstream_metadata WHERE md5=:md5)
+                )) AND (NOT :require_upstream OR EXISTS (SELECT 1 FROM monocorpus.library_upstream_metadata WHERE md5=:md5))
                 THEN 'complete' ELSE 'duplicate'
             END
-        """), {'md5': operation.md5, 'path': yandex.get('path'), 'url': s3.get('url'), 'require_yandex': require_yandex})
+        """), {'md5': operation.md5, 'path': yandex.get('path'), 'url': s3.get('url'), 'require_yandex': require_yandex,
+                'require_upstream': require_upstream})
+
+
+def _insert_upstream_metadata(connection, md5, metadata):
+    if metadata is None:
+        return False
+    statement = text("""
+        INSERT INTO monocorpus.library_upstream_metadata(md5,payload_json)
+        SELECT :md5, :payload
+        WHERE EXISTS (SELECT 1 FROM monocorpus.downloaded_documents WHERE md5=decode(:md5,'hex'))
+        ON CONFLICT(md5) DO NOTHING
+        RETURNING md5
+    """).bindparams(bindparam('payload', type_=JSONB))
+    return connection.scalar(statement, {'md5': md5, 'payload': metadata}) is not None
+
+
+def insert_upstream_metadata(operation, metadata):
+    """Fill a missing row for a known catalog document."""
+    with operation.transaction() as connection:
+        return _insert_upstream_metadata(connection, operation.md5, metadata)
 
 
 def register_document(operation, steps, metadata, *, mime_type="application/pdf"):
@@ -36,7 +56,7 @@ def register_document(operation, steps, metadata, *, mime_type="application/pdf"
     with operation.transaction() as connection:
         exists = connection.scalar(text("SELECT EXISTS (SELECT 1 FROM monocorpus.downloaded_documents WHERE md5=decode(:md5,'hex'))"), {'md5': md5})
         if exists:
-            return False
+            return False, False
         payload = {'md5': md5, 'mime_type': mime_type,
                    'full': True, 'sharing_restricted': False, 'document_url': s3['url'],
                    'primary_storage_size': s3['size'], 'primary_storage_etag': s3['etag'],
@@ -50,10 +70,4 @@ def register_document(operation, steps, metadata, *, mime_type="application/pdf"
                 'document', :payload, ARRAY['md5']::text[], ARRAY[]::text[])
         """).bindparams(bindparam('payload', type_=JSONB))
         connection.execute(statement, {'payload': payload})
-        # Preserve any previously supplied raw context instead of overwriting it.
-        statement = text("""
-            INSERT INTO monocorpus.library_upstream_metadata(md5,payload_json)
-            VALUES (:md5,:payload) ON CONFLICT(md5) DO NOTHING
-        """).bindparams(bindparam('payload', type_=JSONB))
-        connection.execute(statement, {'md5': md5, 'payload': metadata})
-        return True
+        return True, _insert_upstream_metadata(connection, md5, metadata)

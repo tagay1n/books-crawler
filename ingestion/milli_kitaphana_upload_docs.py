@@ -190,7 +190,7 @@ def publish_books(settings, data, directory, save, summary, budget, *, target='a
                     budget.check()
                     operation.check()
                     emit('catalog_registration_started', record=key, md5=md5)
-                    created = catalog.register_document(operation, steps, metadata)
+                    created, _ = catalog.register_document(operation, steps, metadata)
                     steps.update(status='complete' if created else 'duplicate', finished_at=now())
                     item['decrypted'] = True
                     save()

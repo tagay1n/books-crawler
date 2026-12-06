@@ -1,6 +1,7 @@
 """Litres catalog parsing and reader content-type resolution."""
 from .runtime_config import option as operational_option
 
+from functools import partial
 import re
 from urllib.parse import parse_qs, urljoin, urlparse
 
@@ -130,7 +131,10 @@ def _merge_book_details(existing, parsed, content_type_resolver=None):
     parsed = dict(parsed)
     parsed_type = parsed.get("content_type")
     should_verify_type = parsed_type in {None, "pdf"} or existing.get("content_type") == "pdf"
-    resolved_type = content_type_resolver(parsed["url"]) if content_type_resolver and should_verify_type else None
+    resolved_type = None
+    if content_type_resolver and should_verify_type:
+        from .litres_metadata import capture_book_page_metadata
+        resolved_type = content_type_resolver(parsed["url"], capture=partial(capture_book_page_metadata, existing))
     parsed_type = resolved_type or parsed.get("content_type")
     if parsed_type is None:
         parsed_type = _known_content_type(existing, parsed["url"])
@@ -156,11 +160,11 @@ class _ReaderContentTypeResolver:
         self._session = requests.Session()
         self._session.headers.update(_litres_headers())
 
-    def __call__(self, url):
+    def __call__(self, url, *, capture=None):
         print(f"Resolving Litres content type from reader: {url}")
-        if content_type := _content_type_from_book_page(url, self._session):
+        if content_type := _content_type_from_book_page(url, self._session, capture=capture):
             return content_type
-        return _content_type_from_reader_url(_open_reader_url(url, self._get_driver()), url)
+        return _content_type_from_reader_url(_open_reader_url(url, self._get_driver(), capture=capture), url)
 
     def close(self):
         if self._driver:
@@ -174,8 +178,8 @@ class _ReaderContentTypeResolver:
         return self._driver
 
 
-def _open_reader_url(url, driver):
-    from selenium.common.exceptions import StaleElementReferenceException, TimeoutException
+def _open_reader_url(url, driver, *, capture=None):
+    from selenium.common.exceptions import StaleElementReferenceException, TimeoutException, WebDriverException
     from selenium.webdriver.common.by import By
     from selenium.webdriver.support import expected_conditions as EC
     from selenium.webdriver.support.ui import WebDriverWait
@@ -185,6 +189,14 @@ def _open_reader_url(url, driver):
     for attempt in range(operational_option('litres_index', 'reader_click_attempts')):
         try:
             read_button = _find_read_button(wait)
+            if capture is not None:
+                try:
+                    html = driver.page_source
+                except WebDriverException:
+                    html = None
+                if html:
+                    capture(html)
+                capture = None
             old_handles = set(driver.window_handles)
             driver.execute_script(
                 """
@@ -247,15 +259,18 @@ def _content_type_from_reader_url(reader_url, book_url):
     raise ValueError(f"Could not determine Litres content type for {book_url}; reader URL was {reader_url}")
 
 
-def _content_type_from_book_page(url, session=None):
+def _content_type_from_book_page(url, session=None, *, capture=None):
     request = session.get if session else requests.get
     kwargs = {"timeout": 30}
     if not session:
         kwargs["headers"] = _litres_headers()
     with request(url, **kwargs) as r:
         r.raise_for_status()
-        _raise_if_blocked(r.text, url)
-        return _content_type_from_book_page_html(r.text, url)
+        html = r.text
+        _raise_if_blocked(html, url)
+        if capture is not None:
+            capture(html)
+        return _content_type_from_book_page_html(html, url)
 
 
 def _litres_headers():

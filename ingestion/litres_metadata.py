@@ -1,62 +1,77 @@
-"""Scrapes per-book metadata fields from Litres pages and stores them back into the index."""
+"""Extract and persist LitRes book-page metadata."""
 
 import re
 
-import bs4 as bs
-from .litres_utils import requests
+from bs4 import BeautifulSoup
 from rich.progress import track
 
-from .litres_utils import RUNTIME, load_index, save_index, get_sid
+from .litres_utils import RUNTIME, load_index, save_index
+from .runtime_config import option as operational_option
+
+
+CHARACTERISTICS = {
+    'Возрастное ограничение': 'age_limit',
+    'Правообладатель': 'publisher',
+    'ISBN': 'isbn',
+    'Дата написания': 'publish_date',
+    'Составитель': 'created_by',
+}
+
+
+def parse_book_page_metadata(html):
+    soup = BeautifulSoup(html, 'html.parser')
+    metadata, properties = {}, {}
+    block = soup.select_one('div[class^="CharacteristicsBlock_characteristics__"]')
+    if block:
+        for characteristic in block.find_all(
+                'div', class_=re.compile(r'CharacteristicsBlock_characteristic__(?!title).+')):
+            heading = characteristic.select_one('div[class^="CharacteristicsBlock_characteristic__title__"]')
+            if not heading:
+                continue
+            label = heading.get_text(strip=True).rstrip(':').strip()
+            raw_value = characteristic.get_text(' ', strip=True)
+            if label and raw_value:
+                properties[label] = raw_value
+            field = CHARACTERISTICS.get(label)
+            value = characteristic.find(['span', 'a'], recursive=False)
+            if field and value and (value_text := value.get_text(' ', strip=True)):
+                metadata[field] = value_text
+    if properties:
+        metadata['properties_raw'] = properties
+    summary = soup.select_one(
+        'div[class^="BookCard_book__mainInfo__block__"] div[class^="BookCard_truncate__"] p, '
+        '[itemprop="description"]:not(meta)')
+    if summary and (summary_text := summary.get_text(' ', strip=True)):
+        metadata['summary'] = summary_text
+    return metadata
+
+
+def capture_book_page_metadata(book, html):
+    parsed = parse_book_page_metadata(html)
+    if not parsed:
+        return False
+    existing = book.get('metadata') or {}
+    merged = {**existing, **parsed}
+    if 'properties_raw' in parsed:
+        merged['properties_raw'] = {**(existing.get('properties_raw') or {}), **parsed['properties_raw']}
+    if merged == existing:
+        return False
+    book['metadata'] = merged
+    return True
 
 
 def scrap_metadata():
-    """
-    Scrape book metadata and checkpoint it in Postgres
-    """
-    _all_books = load_index('books')
-    headers = {
-        "Cookie": f"SID={get_sid()};",
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/58.0.3029.110 Safari/537.3',
-    }
-    for key, b in track(_all_books.items(), description="Scraping metadata"):
-        if RUNTIME.get():
-            RUNTIME.get().budget.start_item()
-        with requests.get(b['url'], headers=headers) as resp:
-            print(f"Visiting book page: {b['url']}")
-            metadata = {}
-            resp.raise_for_status()
-            soup = bs.BeautifulSoup(resp.text, "html.parser")
-            characteristics_block = soup.select_one('div[class^="CharacteristicsBlock_characteristics__"]')
-            if characteristics_block is None:
-                raise ValueError('Litres metadata structure is missing')
-            metadata["properties_raw"] = {}
-            for characteristic in characteristics_block.findAll('div', {
-                'class': re.compile(r'CharacteristicsBlock_characteristic__(?!title).+')}):
-                title = characteristic.select_one('div[class^="CharacteristicsBlock_characteristic__title__"]')
-                title = title.get_text(strip=True).rstrip(':')
-                raw_value = characteristic.get_text(" ", strip=True)
-                metadata["properties_raw"][title] = raw_value
-                match title:
-                    case "Возрастное ограничение":
-                        key = "age_limit"
-                    case "Правообладатель":
-                        key = "publisher"
-                    case "ISBN":
-                        key = "isbn"
-                    case "Дата написания":
-                        key = "publish_date"
-                    case "Составитель":
-                        key = "created_by"
-                    case _:
-                        continue
-                if value := (characteristic.find('span', recursive=False) or characteristic.find('a', recursive=False)):
-                    metadata[key] = value.get_text(strip=True)
+    """Fetch details explicitly for books that normal acquisition may skip."""
+    from .litres_index import _litres_headers, _raise_if_blocked
 
-            if summary := soup.select_one(
-                    'div[class^="BookCard_book__mainInfo__block__"] div[class^="BookCard_truncate__"] p'
-            ): metadata['summary'] = summary.get_text(strip=True)
-
-        b['metadata'] = metadata
-        save_index('books', {key: b})
-
-    save_index('books', _all_books)
+    runtime = RUNTIME.get()
+    books = load_index('books')
+    headers = _litres_headers()
+    for key, book in track(books.items(), description="Scraping metadata"):
+        runtime.budget.start_item()
+        response = runtime.get(book['url'], headers=headers,
+                               timeout=operational_option('litres_text', 'request_timeout_seconds'))
+        response.raise_for_status()
+        _raise_if_blocked(response.text, book['url'])
+        if capture_book_page_metadata(book, response.text):
+            save_index('books', {key: book})

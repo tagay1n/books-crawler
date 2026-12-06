@@ -26,7 +26,7 @@ from .litres_pdf_assembly import (
 )
 
 
-def _get_file_id(book_page_url, driver=None, session=None, driver_provider=None):
+def _get_file_id(book_page_url, driver=None, session=None, driver_provider=None, *, capture=None):
     """
     Get file_id from book page url
 
@@ -36,7 +36,7 @@ def _get_file_id(book_page_url, driver=None, session=None, driver_provider=None)
     print(f"Getting file id for book page: {book_page_url}")
     if session:
         try:
-            file_id = _get_file_id_from_book_page_html(book_page_url, session)
+            file_id = _get_file_id_from_book_page_html(book_page_url, session, capture=capture)
         except requests.HTTPError as exc:
             if not _should_retry_with_browser(exc):
                 raise
@@ -49,21 +49,23 @@ def _get_file_id(book_page_url, driver=None, session=None, driver_provider=None)
             driver = driver_provider()
         else:
             with create_driver() as driver:
-                return _get_file_id_from_reader_url(book_page_url, driver), False
-    return _get_file_id_from_reader_url(book_page_url, driver), False
+                return _get_file_id_from_reader_url(book_page_url, driver, capture=capture), False
+    return _get_file_id_from_reader_url(book_page_url, driver, capture=capture), False
 
 
-def _get_file_id_from_book_page_html(book_page_url, session):
+def _get_file_id_from_book_page_html(book_page_url, session, *, capture=None):
     response = session.get(book_page_url, timeout=operational_option('litres_pdf_config', 'pdf_request_timeout_seconds'))
     response.raise_for_status()
     details = _response_details(response)
     _raise_for_auth_response(details, "Litres rejected current SID while opening book page")
+    if capture is not None:
+        capture(response.text)
     match = re.search(r'release_file_id\\?":(\d+)', response.text)
     return match.group(1) if match else None
 
 
-def _get_file_id_from_reader_url(book_page_url, driver):
-    reader_url = _open_reader_url(book_page_url, driver)
+def _get_file_id_from_reader_url(book_page_url, driver, *, capture=None):
+    reader_url = _open_reader_url(book_page_url, driver, capture=capture)
     parsed_url = urlparse(reader_url)
     queries = parse_qs(parsed_url.query)
     if not (file := queries.get('file')):

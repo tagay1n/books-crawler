@@ -2,6 +2,7 @@
 from .runtime_config import option as operational_option
 
 import contextlib
+from functools import partial
 from html import escape
 import json
 import os
@@ -23,6 +24,8 @@ PREVIEW_MARKERS = (
 
 
 def _download_page_descriptions(book, driver=None):
+    from .litres_metadata import capture_book_page_metadata
+    capture = partial(capture_book_page_metadata, book)
     url = book['url']
     digest = book.get('hash') or get_hash(url)
     artifacts_dir = get_in_workdir("js")
@@ -30,14 +33,14 @@ def _download_page_descriptions(book, driver=None):
     completed_dir = os.path.join(artifacts_dir, digest)
     if os.path.exists(completed_dir) and not _must_refresh_text_cache(book):
         if not book.get("resource_url"):
-            book["resource_url"] = _resolve_resource_url(url, driver, prefer_reader=book.get("subscription"))
+            book["resource_url"] = _resolve_resource_url(url, driver, prefer_reader=book.get("subscription"), capture=capture)
         return completed_dir
     incompleted_dir = completed_dir + ".part"
     if os.path.exists(incompleted_dir):
         shutil.rmtree(incompleted_dir)
     os.makedirs(incompleted_dir, exist_ok=True)
 
-    resource_url = _resolve_resource_url(url, driver, prefer_reader=book.get("subscription"))
+    resource_url = _resolve_resource_url(url, driver, prefer_reader=book.get("subscription"), capture=capture)
     book['resource_url'] = resource_url
     counter = 0
     headers = _headers()
@@ -71,20 +74,20 @@ def _must_refresh_text_cache(book):
     )
 
 
-def _resolve_resource_url(url, driver=None, prefer_reader=False):
+def _resolve_resource_url(url, driver=None, prefer_reader=False, *, capture=None):
     if prefer_reader:
-        return _resolve_resource_url_from_reader(url, driver)
+        return _resolve_resource_url_from_reader(url, driver, capture=capture)
 
     if resource_url := _guess_resource_url(url):
         if _resource_url_exists(resource_url):
             return resource_url
 
-    return _resolve_resource_url_from_reader(url, driver)
+    return _resolve_resource_url_from_reader(url, driver, capture=capture)
 
 
-def _resolve_resource_url_from_reader(url, driver=None):
+def _resolve_resource_url_from_reader(url, driver=None, *, capture=None):
     with _driver_context(driver) as active_driver:
-        reader_url = _open_reader_url(url, active_driver)
+        reader_url = _open_reader_url(url, active_driver, capture=capture)
         base_url = _base_url_from_reader_url(reader_url, url)
         return f"{operational_option('litres_consts', 'domain')}{base_url}json/"
 

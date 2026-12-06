@@ -56,8 +56,16 @@ Referenced Markdown images go to public bucket `ttimgs` under
 HTML figures with stable Backblaze image URLs and captions when supplied.
 Local Markdown retains its relative image links.
 
-The crawler verifies Backblaze objects before registering the document and
-upstream metadata in the catalog. Ingestion PostgreSQL stores retry state and
+LitRes extracts book-page details from pages already opened for admitted books
+during discovery and acquisition. This uses the existing HTTP responses and
+browser pages. `litres metadata` still fetches details explicitly for books
+that a normal run skips. Both paths save details in the ingestion database.
+
+The crawler verifies Backblaze objects before registering a document in the
+catalog. When book-page details are available, publication inserts upstream
+metadata for a verified MD5 only if the catalog row is missing. This also applies
+to already-published and duplicate documents without uploading their files again.
+Existing rows are preserved. Ingestion PostgreSQL stores retry state and
 upload receipts. Historical completion counts alone do not qualify a file for
 publication. An unverified or missing output can be rebuilt by `run`;
 `publish` uses existing verified outputs or reconciles already uploaded objects.
