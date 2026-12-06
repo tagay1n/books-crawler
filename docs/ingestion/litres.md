@@ -35,6 +35,12 @@ PDF pages and text fragments. Stage events and failures use the same JSON log
 format as Milli Kitaphana and go to stderr. Use `--summary-only` for JSON output
 without progress, or add `--log-progress` to retain the JSON events on stderr.
 
+Set `limits.soft_deadline_seconds: null` in the private source YAML to disable
+the overall run deadline. LitRes has no per-run item or cumulative response-byte
+cap, no finalized-output size cap, and no required free-space reserve. Individual
+responses are limited by `limits.max_file_bytes`; discovery still uses the
+configured page cap. HTTP request timeouts and retry limits still apply.
+
 ## Legacy state and publication targets
 
 Use `import-state --source litres --from DIRECTORY` to import former book and

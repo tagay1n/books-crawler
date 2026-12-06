@@ -92,9 +92,15 @@ def load_settings(path: Path | None, source: str = "magarif", *, profile: Path |
 
     def number(mapping, key, integer=False):
         value = mapping.get(key)
-        # Milli supports explicit null workload caps. Other sources retain their
-        # existing positive-number contract. Infinity keeps shared comparisons
-        # and budget accounting intact without inventing a very large cap.
+        # An explicit null deadline uses infinity in the shared budget.
+        if source == 'litres' and mapping is limits and key == 'soft_deadline_seconds' and key in limits and value is None:
+            return float('inf')
+        if source == 'litres' and mapping is limits and key in limits and value is None:
+            if key == 'disk_reserve_bytes':
+                return 0
+            if key in {'max_items', 'max_download_bytes', 'max_derived_pdf_bytes'}:
+                return float('inf')
+        # Milli also supports explicit null values for other workload caps.
         if source == 'milli_kitaphana' and mapping is limits and key in limits and value is None:
             if key == 'disk_reserve_bytes':
                 return 0
