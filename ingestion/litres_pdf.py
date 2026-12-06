@@ -3,8 +3,7 @@ from .runtime_config import option as operational_option
 import os
 import re
 from urllib.parse import parse_qs, urlparse
-from rich.progress import track
-from .litres_utils import requests, create_driver, get_in_workdir
+from .litres_utils import requests, create_driver, get_in_workdir, require_runtime
 from .litres_index import _open_reader_url
 from .litres_browser import (
     _binary_response_details,
@@ -33,14 +32,12 @@ def _get_file_id(book_page_url, driver=None, session=None, driver_provider=None,
     :param book_page_url:
     :return: internal file id and whether it came from the release metadata
     """
-    print(f"Getting file id for book page: {book_page_url}")
     if session:
         try:
             file_id = _get_file_id_from_book_page_html(book_page_url, session, capture=capture)
         except requests.HTTPError as exc:
             if not _should_retry_with_browser(exc):
                 raise
-            print(f"Litres rejected direct request; opening reader in browser for file id: {book_page_url}")
             file_id = None
         if file_id:
             return file_id, True
@@ -80,7 +77,6 @@ def _get_page_extensions(file_id, session=None, driver=None, driver_provider=Non
     :param file_id: id of the file
     :return: dict with extensions for each page
     """
-    print(f"Getting page extensions for file: {file_id}")
     url = f"{operational_option('litres_consts', 'domain')}/pages/get_pdf_js/?file={file_id}"
     if session:
         try:
@@ -88,14 +84,12 @@ def _get_page_extensions(file_id, session=None, driver=None, driver_provider=Non
                 r.raise_for_status()
                 response = _response_details(r)
                 if driver_provider and _should_retry_response_with_browser(response):
-                    print(f"Litres returned anti-bot page; loading PDF metadata in browser: {file_id}")
                     return _get_page_extensions(file_id, driver=driver_provider())
                 _raise_for_non_javascript_pdf_metadata_response(response, url)
                 return _execute_pdf_metadata_script(response["text"], file_id, driver, driver_provider)
         except requests.HTTPError as exc:
             if not _should_retry_with_browser(exc):
                 raise
-            print(f"Litres rejected direct request; loading PDF metadata in browser: {file_id}")
 
     if driver:
         response = _fetch_text_with_browser(driver, url)
@@ -135,7 +129,7 @@ def download_page_images(file_id, page_extensions, session=None, driver=None, dr
     p = page_extensions['pages'][0]['p']
 
     headers = _get_litres_headers(driver) if not session else None
-    for page_no in track(range(0, len(p)), description=f"Downloading pages for file: {file_id}"):
+    for page_no in require_runtime().progress.track(range(len(p)), 'PDF pages downloaded'):
         result_file = os.path.join(artifacts_dir, f"{page_no}.png")
         if _is_valid_image_file(result_file):
             continue
@@ -154,7 +148,6 @@ def download_page_images(file_id, page_extensions, session=None, driver=None, dr
             except requests.HTTPError as exc:
                 if not driver_provider or not _should_retry_with_browser(exc):
                     raise
-                print(f"Litres rejected direct request; loading PDF page in browser: {file_id}/{page_no}")
                 image_content, content_type = _fetch_pdf_page_with_browser(driver_provider(), url, book_page_url)
                 response = _binary_response_details(image_content, content_type)
                 _raise_for_non_image_pdf_page_response(response, url)
@@ -164,7 +157,6 @@ def download_page_images(file_id, page_extensions, session=None, driver=None, dr
                 image_content, content_type = _fetch_pdf_page_with_browser(driver, url, book_page_url)
                 response = _binary_response_details(image_content, content_type)
             elif driver_provider and _should_retry_response_with_browser(_response_details(r)):
-                print(f"Litres returned anti-bot page; loading PDF page in browser: {file_id}/{page_no}")
                 image_content, content_type = _fetch_pdf_page_with_browser(driver_provider(), url, book_page_url)
                 response = _binary_response_details(image_content, content_type)
             else:

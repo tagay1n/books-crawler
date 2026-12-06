@@ -238,7 +238,7 @@ def _finish(get_client, operation, steps, paths, metadata, budget, *, recovering
 
 
 def publish(settings, data, directory, save, summary, budget, *, available_only=False,
-            record_keys=None, asset_keys=None):
+            record_keys=None, asset_keys=None, progress=None):
     catalog_url = settings.source_options['database_url']
     target = destination(settings)
     states = data.setdefault('publications', {})
@@ -252,7 +252,10 @@ def publish(settings, data, directory, save, summary, budget, *, available_only=
                 resources.callback(client.close)
             return client
 
-        for key in data['records'] if record_keys is None else record_keys:
+        keys = data['records'] if record_keys is None else record_keys
+        if progress is not None and record_keys is None:
+            keys = progress.track(keys, 'Books checked for publication')
+        for key in keys:
             item = _item(data['records'][key])
             output = _output(item)
             if not output.get('sha256') or not output.get('path'):
@@ -330,9 +333,16 @@ def publish(settings, data, directory, save, summary, budget, *, available_only=
                 summary['awaiting_inputs'] = summary.get('awaiting_inputs', 0) + 1
                 summary.setdefault('errors', []).append({
                     'stage': 'publication', 'record': key, 'error': str(error)})
+                if progress is not None:
+                    progress.emit('publication_deferred', record=key, reason=str(error))
             except DocumentOperationBusy:
                 summary.setdefault('warnings', []).append({
                     'stage': 'publication', 'record': key, 'error': 'DocumentOperationBusy', 'retryable': True})
+                if progress is not None:
+                    progress.emit('publication_deferred', record=key, error='DocumentOperationBusy', retryable=True)
             except Exception as error:
-                summary.setdefault('errors', []).append({
-                    'stage': 'publication', 'record': key, 'error': type(error).__name__})
+                from .run_logging import error_fields
+                failure = error_fields(error)
+                summary.setdefault('errors', []).append({'stage': 'publication', 'record': key, **failure})
+                if progress is not None:
+                    progress.emit('publication_failed', record=key, **failure)

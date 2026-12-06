@@ -59,7 +59,7 @@ class Runtime:
             if params:
                 url = requests.Request('GET', url, params=params).prepare().url
             def fetch():
-                from .milli_kitaphana_logging import error_fields
+                from .run_logging import error_fields
                 self.event('request_started', method=method, path=urlsplit(url).path)
                 try:
                     with self.http.request(method, url, headers=headers, data=data) as response:
@@ -86,7 +86,7 @@ def execute(settings, command, *, recheck=False, log=print, options=None, checkp
                                        for name in ('pending', 'not_full', 'duplicate', 'complete')}}
     summary = dict(source='milli_kitaphana', command=command, id=uuid4().hex, started_at=now(), pages=0, downloaded=0, finalized=0, skipped=0, requests=0, network_retries=0, errors=[], warnings=[], stops=[])
     from . import milli_kitaphana_utils as utils
-    from .milli_kitaphana_logging import Progress, error_fields
+    from .run_logging import Progress, error_fields
     if log is print:
         import sys
         from functools import partial
@@ -328,7 +328,7 @@ def finalize_items(runtime, items, *, recheck=False):
                 runtime.event('finalization_skipped', record=key, reason='restricted_parts_confirmed')
             except Exception as error:
                 summary['errors'].append({'stage': 'finalize', 'record': key, 'error': type(error).__name__})
-                from .milli_kitaphana_logging import error_fields
+                from .run_logging import error_fields
                 runtime.event('finalization_failed', record=key, **error_fields(error))
     finally:
         runtime.offline = False

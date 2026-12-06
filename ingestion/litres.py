@@ -14,6 +14,7 @@ from .network import Budget, BudgetStop, HTTP, SourceAccessError
 from .state import Manifest, atomic_json, now, source_lock
 from .files import file_digests
 from .native_records import records as books, update_records
+from .run_logging import Progress, error_fields
 
 
 
@@ -34,8 +35,9 @@ class Session:
 
 
 class Runtime:
-    def __init__(self, settings, manifest, summary, options):
+    def __init__(self, settings, manifest, summary, options, progress):
         self.options = options
+        self.progress = progress
         self.settings, self.manifest, self.summary = settings, manifest, summary
         self.directory = manifest.directory
         self.config = settings.source_options
@@ -95,7 +97,7 @@ def discover(runtime, items):
             scan.update(next_page=1, complete=False, batches=[])
         resolver = index._ReaderContentTypeResolver()
         try:
-            for _ in range(runtime.settings.max_pages):
+            for _ in runtime.progress.track(range(runtime.settings.max_pages), "Catalog pages"):
                 page = scan['next_page']
                 url = f'{operational_option('litres', 'archive_url')}&page={page}'
                 response = runtime.get(url)
@@ -104,11 +106,13 @@ def discover(runtime, items):
                 soup = BeautifulSoup(response.text, 'html.parser')
                 parsed = index._parse_books(soup)
                 if not parsed:
+                    runtime.progress.emit('catalog_cards_missing', page=page)
                     raise ValueError('Catalog cards missing; cannot establish catalog completion')
                 fingerprint = hashlib.sha256(json.dumps([b['url'] for b in parsed]).encode()).hexdigest()
                 if fingerprint in scan.setdefault('batches', []):
+                    runtime.progress.emit('catalog_page_repeated', page=page)
                     raise ValueError('Repeated Litres catalog page')
-                for book in parsed:
+                for book in runtime.progress.track(parsed, 'Catalog books on page'):
                     key = get_hash(book['url'])
                     items[key] = index._merge_book_details(items.get(key, {}), book, resolver)
                     commit(runtime, {key: items[key]})
@@ -146,7 +150,7 @@ def acquire(runtime, items, recheck):
     from .litres_pdf_config import _get_pdf_browser_headless
     from .litres_metadata import capture_book_page_metadata
     selected = []
-    for key, book in items.items():
+    for key, book in runtime.progress.track(items.items(), 'Books checked for download'):
         if book.get('imported_acquisition_complete') and not recheck:
             runtime.summary['skipped'] += 1
             if book.get('acquired') and not (book.get('pdf_file') or book.get('markdown_file') or book.get('finalized')) and len(selected) < runtime.settings.max_items:
@@ -215,8 +219,10 @@ def acquire(runtime, items, recheck):
         except (BudgetStop, SourceAccessError):
             raise
         except Exception as error:
-            book['download_error'] = str(error)
-            runtime.summary['errors'].append({'stage': 'download', 'error': str(error)})
+            failure = error_fields(error)
+            book['download_error'] = failure['error']
+            runtime.summary['errors'].append({'stage': 'download', 'record': key, **failure})
+            runtime.progress.emit('download_failed', record=key, **failure)
         finally:
             commit(runtime, {key: book})
     return selected
@@ -231,9 +237,9 @@ def finalize(runtime, items, selected=None):
     from .litres_pdf_assembly import _create_pdf
     runtime.offline = True
     try:
-        for key, book in items.items():
-            if selected is not None and key not in selected:
-                continue
+        keys = items.keys() if selected is None else selected
+        for key in runtime.progress.track(keys, 'Books checked for finalization'):
+            book = items[key]
             runtime.budget.check()
             if book.get('imported_acquisition_complete') and (book.get('pdf_file') or book.get('markdown_file') or book.get('finalized') or book.get('imported_outputs')):
                 runtime.summary['skipped'] += 1
@@ -263,7 +269,8 @@ def finalize(runtime, items, selected=None):
                 folder.mkdir(parents=True, exist_ok=True)
                 path = folder / (folder.name + '.md')
                 context = {'f': [], 'book': book, 'workdir': str(folder), 'footn_counter': 1}
-                content = '\n\n'.join(text.textify(item, context) for fragment in decoded for item in fragment)
+                fragments = runtime.progress.track(decoded, 'Text fragments assembled')
+                content = '\n\n'.join(text.textify(item, context) for fragment in fragments for item in fragment)
                 content += '\n\n' + '\n\n'.join(context['f'])
                 partial = path.with_suffix('.part')
                 partial.write_text(content, encoding='utf-8')
@@ -333,7 +340,7 @@ def import_state(runtime, items):
     commit(runtime, items)
 
 
-def execute(settings, command, *, recheck=False, log=print, options=None, checkpoint=None, status_data=None):
+def execute(settings, command, *, recheck=False, log=print, options=None, checkpoint=None, status_data=None, progress=None):
     from .postgres_state import Repository
     from .commands import CommandOptions, validate
     options = options or CommandOptions(recheck=recheck)
@@ -354,19 +361,30 @@ def execute(settings, command, *, recheck=False, log=print, options=None, checkp
         sid = settings.source_options.get('sid')
         if not isinstance(sid, str) or not sid.strip() or sid == '<SET ME>':
             raise ValueError('Set sources.litres.sid in the selected operational YAML')
-    summary = {'source': 'litres', 'command': command, 'id': uuid4().hex, 'started_at': now(), 'pages': 0, 'downloaded': 0, 'skipped': 0, 'requests': 0, 'network_retries': 0, 'errors': [], 'stops': []}
+    own_progress = progress is None
+    if own_progress:
+        summary = {'source': 'litres', 'command': command, 'id': uuid4().hex, 'started_at': now(), 'pages': 0, 'downloaded': 0, 'skipped': 0, 'requests': 0, 'network_retries': 0, 'errors': [], 'stops': []}
+        progress = Progress(log, summary, settings, heartbeat=False)
+    summary = progress.summary
     from .litres_utils import RUNTIME
-    with source_lock(directory, 'litres'), contextlib.ExitStack() as resources:
+    with contextlib.ExitStack() as resources:
+        if own_progress:
+            resources.enter_context(progress)
+        progress.phase('load_postgres_state')
+        resources.enter_context(source_lock(directory, 'litres'))
         manifest = Manifest(directory, 'litres', checkpoint=checkpoint)
-        runtime = resources.enter_context(bound_runtime(RUNTIME, Runtime(settings, manifest, summary, options)))
+        runtime = resources.enter_context(bound_runtime(RUNTIME, Runtime(settings, manifest, summary, options, progress)))
         runtime.finalize_during_download = command == 'run' and settings.discovery_deadline_seconds is not None
         items = books(manifest)
+        progress.emit('state_loaded', records=len(items))
         try:
             with open(os.devnull, "w") as sink, contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
                 commit(runtime, items)
                 if command == 'import-state':
+                    progress.phase('import_state')
                     import_state(runtime, items)
                 if command in {'discover', 'run'}:
+                    progress.phase('discovery')
                     try:
                         from .runtime_config import discovery_window
                         with discovery_window(settings):
@@ -375,25 +393,36 @@ def execute(settings, command, *, recheck=False, log=print, options=None, checkp
                         if command != 'run':
                             raise
                         summary['stops'].append(str(error))
+                        progress.emit('budget_stop', reason=str(error))
                 if command in {'download', 'run'}:
+                    progress.phase('download')
                     selected = acquire(runtime, items, recheck)
                 if command in {'finalize', 'run'}:
+                    progress.phase('finalization')
                     finalize(runtime, items, selected if command == 'run' else None)
                 if command == 'review':
+                    progress.phase('review')
                     from . import litres_candidates as candidates
                     action = runtime.options.action
                     {'export': candidates.export_review, 'sync': candidates.sync_review, 'import': candidates.import_accepted}[action]()
                     if action == 'import':
                         items = books(manifest)
                 if command == 'metadata':
+                    progress.phase('metadata')
                     from .litres_metadata import scrap_metadata
                     scrap_metadata()
                     items = books(manifest)
         except BudgetStop as error:
             summary['stops'].append(str(error))
+            progress.emit('budget_stop', reason=str(error))
         except Exception as error:
-            summary['errors'].append({'stage': command, 'error': str(error).replace(str(settings.source_options.get('sid') or '\0'), '[redacted]')})
+            failure = error_fields(error)
+            if isinstance(error, SourceAccessError):
+                failure['reason'] = str(error)
+            summary['errors'].append({'stage': progress.stage, **failure})
+            progress.emit('stage_failed', **failure)
         finally:
+            progress.phase('save_postgres_state')
             if command in {'metadata', 'review'}:
                 items = books(manifest)
             commit(runtime, items)

@@ -3,7 +3,6 @@
 import re
 
 from bs4 import BeautifulSoup
-from rich.progress import track
 
 from .litres_utils import RUNTIME, load_index, save_index
 from .runtime_config import option as operational_option
@@ -67,7 +66,7 @@ def scrap_metadata():
     runtime = RUNTIME.get()
     books = load_index('books')
     headers = _litres_headers()
-    for key, book in track(books.items(), description="Scraping metadata"):
+    for key, book in runtime.progress.track(books.items(), 'Book pages checked for metadata'):
         runtime.budget.start_item()
         response = runtime.get(book['url'], headers=headers,
                                timeout=operational_option('litres_text', 'request_timeout_seconds'))

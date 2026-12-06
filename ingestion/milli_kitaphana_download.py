@@ -124,7 +124,7 @@ def download(limited, index_name, recheck=False, on_download=None):
             from .network import BudgetStop
             if isinstance(e, BudgetStop):
                 raise
-            from .milli_kitaphana_logging import provider_failure
+            from .run_logging import provider_failure
             provider_failure(runtime, 'download', e, record=card_path)
             import traceback
             print(f"Error: {e} {traceback.format_exc()}")

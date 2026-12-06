@@ -161,7 +161,6 @@ class _ReaderContentTypeResolver:
         self._session.headers.update(_litres_headers())
 
     def __call__(self, url, *, capture=None):
-        print(f"Resolving Litres content type from reader: {url}")
         if content_type := _content_type_from_book_page(url, self._session, capture=capture):
             return content_type
         return _content_type_from_reader_url(_open_reader_url(url, self._get_driver(), capture=capture), url)

@@ -15,7 +15,7 @@ import re
 from rich import print
 from requests.exceptions import RequestException
 from .network import BudgetStop
-from .milli_kitaphana_logging import provider_failure
+from .run_logging import provider_failure
 
 
 def index():

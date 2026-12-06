@@ -37,7 +37,7 @@ def main(ctx: typer.Context, config: Optional[Path] = typer.Option(None, "--conf
 def progress(ctx, source=None):
     if ctx.meta.get('summary_only') and not ctx.meta.get('log_progress'):
         return lambda message: None
-    if source == 'milli_kitaphana' or ctx.meta.get('log_progress'):
+    if source in {'milli_kitaphana', 'litres'} or ctx.meta.get('log_progress'):
         # Bind before native helpers redirect their noisy stdout/stderr.
         from functools import partial
         return partial(typer.echo, file=sys.stderr)
@@ -160,7 +160,9 @@ def execute(ctx, command, source, limit=None, max_pages=None, recheck=False, ses
         session_file = session_file or settings.source_options.get('session')
         from dataclasses import replace
         options = replace(options, session_file=session_file)
-        result = run(settings, source, command, options=options, log=progress(ctx, source))
+        terminal = (sys.stderr if source == 'litres' and not ctx.meta.get('summary_only')
+                    and sys.stderr.isatty() else None)
+        result = run(settings, source, command, options=options, log=progress(ctx, source), terminal=terminal)
         from .automation import job_summary
         job_summary(result, source, command)
         emit_result(ctx, result, command, source)

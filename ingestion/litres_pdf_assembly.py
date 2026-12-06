@@ -6,8 +6,7 @@ import glob
 import hashlib
 import pymupdf
 from PIL import Image, UnidentifiedImageError
-from rich.progress import track
-from .litres_utils import RUNTIME, get_in_workdir
+from .litres_utils import get_in_workdir, require_runtime
 from .litres_browser import (
     _format_pdf_page_response_error,
 )
@@ -63,6 +62,7 @@ def _create_pdf(book):
     """
     Create pdf from downloaded pages images
     """
+    runtime = require_runtime()
     file_id = book['file_id']
     artifacts_dir = get_in_workdir(f"images/{file_id}")
     pdf_dir = get_in_workdir("docs")
@@ -80,9 +80,8 @@ def _create_pdf(book):
         with pymupdf.open() as doc:
             # sort pages by number
             images = sorted([f for f in os.listdir(artifacts_dir)], key=lambda x: int(x.split(".")[0]))
-            for page_number, page in enumerate(track(images, description=f"Creating pdf for file: {file_id}")):
-                if RUNTIME.get():
-                    RUNTIME.get().budget.check()
+            for page_number, page in enumerate(runtime.progress.track(images, 'PDF pages assembled')):
+                runtime.budget.check()
                 image_bytes, image_filetype = _page_image_bytes_for_pdf(
                     os.path.join(artifacts_dir, page),
                     page_number,

@@ -29,8 +29,11 @@ hashes and builds PDFs or Markdown locally, reporting missing unfinished inputs
 as `awaiting_inputs`. `--recheck` refreshes acquisition inputs.
 
 `run` composes discovery, acquisition, finalization and automatic S3 publication
-under the [shared publication rules](operations.md#s3-publication). Review and
-legacy publication targets remain explicit commands.
+under the [shared publication rules](operations.md#s3-publication). LitRes runs
+on demand. A manual terminal run shows progress for catalog pages, book work,
+PDF pages and text fragments. Stage events and failures use the same JSON log
+format as Milli Kitaphana and go to stderr. Use `--summary-only` for JSON output
+without progress, or add `--log-progress` to retain the JSON events on stderr.
 
 ## Legacy state and publication targets
 

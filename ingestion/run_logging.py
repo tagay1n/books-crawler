@@ -1,4 +1,5 @@
-"""Credential-free, line-oriented progress for the Milli pipeline."""
+"""Credential-free, line-oriented progress for ingestion runs."""
+from collections.abc import Sized
 import json
 import math
 from pathlib import Path
@@ -41,10 +42,21 @@ def provider_failure(runtime, stage, error, **fields):
 
 
 class Progress:
-    def __init__(self, log, summary, settings):
+    def __init__(self, log, summary, settings, *, terminal=None, heartbeat=True):
         self.log, self.summary, self.settings = log, summary, settings
         self.started = time.monotonic()
         self.stage = 'startup'
+        self.show_heartbeat = heartbeat
+        self.display = None
+        if terminal is not None:
+            from rich.console import Console
+            from rich.progress import Progress as RichProgress, MofNCompleteColumn, TimeElapsedColumn
+
+            console = Console(file=terminal, markup=False, highlight=False)
+            self.log = console.print
+            self.display = RichProgress(
+                *RichProgress.get_default_columns()[:2], MofNCompleteColumn(), TimeElapsedColumn(),
+                console=console, transient=True, redirect_stdout=False, redirect_stderr=False)
         self.stopped = threading.Event()
         self.mutex = threading.Lock()
 
@@ -52,7 +64,7 @@ class Progress:
         fields = {key: ('unlimited' if isinstance(value, float) and math.isinf(value) else value)
                   for key, value in fields.items()}
         with self.mutex:
-            self.log(json.dumps({'time': now(), 'source': 'milli_kitaphana',
+            self.log(json.dumps({'time': now(), 'source': self.summary['source'],
                                  'run_id': self.summary['id'], 'stage': self.stage,
                                  'event': event, **fields}, ensure_ascii=False, allow_nan=False))
 
@@ -61,11 +73,25 @@ class Progress:
         self.stage = stage
         self.emit('stage_started')
 
+    def track(self, iterable, description, *, total=None):
+        if self.display is None:
+            yield from iterable
+            return
+        if total is None and isinstance(iterable, Sized):
+            total = len(iterable)
+        task = self.display.add_task(description, total=total)
+        try:
+            for value in iterable:
+                yield value
+                self.display.advance(task)
+        finally:
+            self.display.remove_task(task)
+
     def counters(self):
         return {key: self.summary.get(key, 0) for key in (
             'pages', 'requests', 'network_retries', 'downloaded', 'finalized',
             'limited_skipped', 'duplicates', 's3_published', 'yandex_published',
-            'catalog_registered')}
+            'catalog_registered', 'upstream_metadata_saved')}
 
     def heartbeat(self):
         while not self.stopped.wait(30):
@@ -77,13 +103,20 @@ class Progress:
                   max_pages=self.settings.max_pages, max_items=self.settings.max_items,
                   max_download_bytes=self.settings.max_download_bytes,
                   soft_deadline_seconds=self.settings.soft_deadline_seconds)
-        self.thread = threading.Thread(target=self.heartbeat, name='milli-progress', daemon=True)
-        self.thread.start()
+        if self.display is not None:
+            self.display.start()
+        self.thread = None
+        if self.show_heartbeat:
+            self.thread = threading.Thread(target=self.heartbeat, name='ingestion-progress', daemon=True)
+            self.thread.start()
         return self
 
     def __exit__(self, kind, error, traceback):
         self.stopped.set()
-        self.thread.join(timeout=1)
+        if self.thread is not None:
+            self.thread.join(timeout=1)
+        if self.display is not None:
+            self.display.stop()
         self.emit('run_finished', elapsed_seconds=round(time.monotonic() - self.started),
                   error_count=len(self.summary['errors']) + int(error is not None),
                   warning_count=len(self.summary.get('warnings', [])),

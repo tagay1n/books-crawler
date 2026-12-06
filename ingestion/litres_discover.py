@@ -73,7 +73,10 @@ def discover_candidates():
         skipped_low_score = 0
         headers = _headers()
         for query in config["search_queries"]:
-            for page in range(1, config["max_pages_per_query"] + 1):
+            pages = range(1, config["max_pages_per_query"] + 1)
+            if runtime:
+                pages = runtime.progress.track(pages, 'Candidate search pages')
+            for page in pages:
                 url = _search_url(query, page)
                 if url in scan["visited"]:
                     continue
@@ -83,7 +86,6 @@ def discover_candidates():
                         raise BudgetStop("discovery page cap")
                     runtime.budget.check()
                 pages_started += 1
-                print(f"Processing search page: {url}")
                 html = _fetch_search_page_html(
                     url,
                     headers,
@@ -92,11 +94,10 @@ def discover_candidates():
                 )
                 parsed_books = _parse_search_books(html)
                 if not parsed_books:
-                    print(f"No book cards found for query={query!r}, page={page}; stopping query")
                     break
 
-                page_kept = 0
-                for parsed in parsed_books:
+                cards = runtime.progress.track(parsed_books, 'Candidate cards checked') if runtime else parsed_books
+                for parsed in cards:
                     discovered += 1
                     details = _enrich_candidate(parsed, headers)
                     score, signals = _score_candidate(details, query, known_authors)
@@ -123,11 +124,9 @@ def discover_candidates():
                     else:
                         added += 1
                     candidates[key] = details
-                    page_kept += 1
                 if runtime:
                     scan["visited"].append(url)
                 save_index('candidates', candidates)
-                print(f"Page {page}: found {len(parsed_books)} book card(s), kept {page_kept}")
     finally:
         if driver:
             driver.quit()
@@ -136,9 +135,9 @@ def discover_candidates():
         scan["complete"] = True
         runtime.manifest.checkpoint()
     save_index('candidates', candidates)
-    print(f"Discovered {discovered} book card(s), added {added}, updated {updated}")
-    print(f"Skipped {skipped_low_score} low-score candidate(s)")
-    print(f"Candidate index contains {len(candidates)} books")
+    if runtime:
+        runtime.progress.emit('candidates_discovered', cards=discovered, added=added, updated=updated,
+                              below_score=skipped_low_score, candidates=len(candidates))
 
 
 def _discover_config():
@@ -215,7 +214,6 @@ def _fetch_search_page_html(url, headers, driver_provider=None, retries=None):
 
     if not driver_provider:
         raise last_error
-    print(f"Litres rejected direct search request; loading in browser: {url}")
     driver = driver_provider()
     driver.get(url)
     return driver.page_source

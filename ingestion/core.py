@@ -182,14 +182,16 @@ def download(http, manifest, summary, log, recheck, *, selected_records=None, ex
                 log(f"Download failed: {asset['url']}: {error}")
 
 
-def _run_local(settings, source, command, *, recheck=False, session_file=None, log=print, options=None, checkpoint=None, status_data=None):
+def _run_local(settings, source, command, *, recheck=False, session_file=None, log=print, options=None, checkpoint=None, status_data=None, progress=None):
     if source not in SOURCES:
         raise ValueError(f"Unknown source: {source}. Available: {', '.join(SOURCES)}")
     from .checkpoints import Checkpoint
     checkpoint = checkpoint or Checkpoint()
     adapter = configured_adapter(source, settings)
     if hasattr(adapter, "execute"):
-        return adapter.execute(settings, command, recheck=recheck, log=log, options=options, checkpoint=checkpoint, status_data=status_data)
+        kwargs = {'progress': progress} if progress is not None else {}
+        return adapter.execute(settings, command, recheck=recheck, log=log, options=options,
+                               checkpoint=checkpoint, status_data=status_data, **kwargs)
     directory = source_directory(settings, source)
     if command == "status":
         return Manifest(directory, source, checkpoint=checkpoint, data=status_data).status()
@@ -251,8 +253,21 @@ def _run_local(settings, source, command, *, recheck=False, session_file=None, l
 
 
 @configured
-def run(settings, source, command, *, recheck=False, session_file=None, log=print, options=None):
+def run(settings, source, command, *, recheck=False, session_file=None, log=print, options=None, terminal=None):
     """Common lifecycle around native acquisition implementations."""
+    if source == 'litres' and command != 'status':
+        from .run_logging import Progress
+
+        summary = dict(source=source, command=command, id=uuid4().hex, started_at=now(),
+                       pages=0, downloaded=0, finalized=0, skipped=0, requests=0,
+                       network_retries=0, errors=[], warnings=[], stops=[])
+        with Progress(log, summary, settings, terminal=terminal, heartbeat=False) as progress:
+            return _run(settings, source, command, recheck=recheck, session_file=session_file,
+                        log=log, options=options, progress=progress)
+    return _run(settings, source, command, recheck=recheck, session_file=session_file, log=log, options=options)
+
+
+def _run(settings, source, command, *, recheck, session_file, log, options, progress=None):
     from . import publication
     from .postgres_state import Repository
     from .commands import CommandOptions, validate
@@ -270,7 +285,8 @@ def run(settings, source, command, *, recheck=False, session_file=None, log=prin
                           log=log, options=options)
     if source == 'litres':
         from . import litres_publication
-        publish_artifacts = litres_publication.publish
+        from functools import partial
+        publish_artifacts = partial(litres_publication.publish, progress=progress)
     else:
         publish_artifacts = publication.publish
     remote = command == 'run' or (command == 'publish' and target == 's3')
@@ -283,7 +299,7 @@ def run(settings, source, command, *, recheck=False, session_file=None, log=prin
             result['publication_counts'] = litres_publication.counts(settings, data)
         return result
     if not remote:
-        return _run_local(settings, source, command, recheck=recheck, session_file=session_file, log=log, options=options)
+        return _run_local(settings, source, command, recheck=recheck, session_file=session_file, log=log, options=options, progress=progress)
     if source == 'litres':
         litres_publication.configuration(settings)
     else:
@@ -291,6 +307,8 @@ def run(settings, source, command, *, recheck=False, session_file=None, log=prin
     directory = source_directory(settings, source)
     upload_budget = None
     if command == 'run':
+        if progress is not None:
+            progress.phase('restore_inputs')
         upload_budget = Budget(settings, publication=True)
         with source_lock(directory, source):
             repository = Repository(source)
@@ -299,7 +317,7 @@ def run(settings, source, command, *, recheck=False, session_file=None, log=prin
                        else publication.restore_missing(settings, data, directory))
             if changed:
                 repository.save(data)
-        uploads = dict(errors=[], stops=[])
+        uploads = progress.summary if progress is not None else dict(errors=[], stops=[])
         first_checkpoint = True
         def checkpoint(repository, data, record_keys, asset_keys):
             nonlocal first_checkpoint
@@ -318,14 +336,20 @@ def run(settings, source, command, *, recheck=False, session_file=None, log=prin
             except BudgetStop as error:
                 if str(error) not in uploads['stops']:
                     uploads['stops'].append(str(error))
+                    if progress is not None:
+                        progress.emit('budget_stop', reason=str(error), operation='publication')
         from .checkpoints import Checkpoint
         summary = _run_local(settings, source, command, recheck=recheck, session_file=session_file,
-                             log=log, options=options, checkpoint=Checkpoint(checkpoint))
-        summary['errors'].extend(uploads.pop('errors'))
-        summary['stops'].extend(uploads.pop('stops'))
-        summary.update(uploads)
+                             log=log, options=options, checkpoint=Checkpoint(checkpoint), progress=progress)
+        if progress is None:
+            summary['errors'].extend(uploads.pop('errors'))
+            summary['stops'].extend(uploads.pop('stops'))
+            summary.update(uploads)
     else:
-        summary = dict(source=source, command=command, errors=[], stops=[], started_at=now())
+        summary = progress.summary if progress is not None else dict(
+            source=source, command=command, errors=[], stops=[], started_at=now())
+    if progress is not None:
+        progress.phase('publication')
     with source_lock(directory, source):
         repository = Repository(source)
         data = repository.load()
@@ -333,7 +357,10 @@ def run(settings, source, command, *, recheck=False, session_file=None, log=prin
             publish_artifacts(settings, data, directory, lambda: repository.save(data), summary,
                                 upload_budget or Budget(settings, publication=True), available_only=command == 'run')
         except BudgetStop as error:
-            summary['stops'].append(str(error))
+            if str(error) not in summary['stops']:
+                summary['stops'].append(str(error))
+                if progress is not None:
+                    progress.emit('budget_stop', reason=str(error))
         summary['s3'] = publication.artifact_counts(settings, data, directory)
         summary['backlog'] = Manifest(directory, source, data=data).status()
         summary['discovery'] = data.get('discovery', {})

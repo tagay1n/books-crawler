@@ -1,7 +1,7 @@
 """Litres authenticated browser transport and response diagnostics."""
 from .runtime_config import option as operational_option
 import base64
-from .litres_utils import requests, get_sid
+from .litres_utils import requests, get_sid, require_runtime
 from .litres_index import BLOCKED_MARKERS
 from .litres_pdf_config import _get_pdf_browser_challenge_wait_seconds
 
@@ -120,7 +120,6 @@ def _fetch_pdf_page_with_browser(driver, page_url, book_page_url=None):
     try:
         image_content, content_type = _fetch_binary_with_browser(driver, page_url)
     except ValueError:
-        print(f"Litres browser fetch failed; warming browser session: {page_url}")
         _warm_up_browser_for_protected_url(driver, page_url, book_page_url)
         return _fetch_binary_with_browser_cookies(driver, page_url, referer=book_page_url)
 
@@ -128,7 +127,6 @@ def _fetch_pdf_page_with_browser(driver, page_url, book_page_url=None):
     if not _should_retry_response_with_browser(response):
         return image_content, content_type
 
-    print(f"Litres browser fetch returned anti-bot page; warming browser session: {page_url}")
     _warm_up_browser_for_protected_url(driver, page_url, book_page_url)
     return _fetch_binary_with_browser_cookies(driver, page_url, referer=book_page_url)
 
@@ -153,7 +151,7 @@ def _wait_for_browser_challenge(driver):
     from selenium.webdriver.support.ui import WebDriverWait
 
     timeout = _get_pdf_browser_challenge_wait_seconds()
-    print(f"Waiting up to {timeout}s for Litres browser challenge to clear")
+    require_runtime().progress.emit('browser_challenge', timeout_seconds=timeout)
     try:
         WebDriverWait(driver, timeout).until(
             lambda current: not any(marker.lower() in current.page_source.lower() for marker in BLOCKED_MARKERS)

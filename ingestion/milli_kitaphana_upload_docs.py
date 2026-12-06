@@ -206,6 +206,6 @@ def publish_books(settings, data, directory, save, summary, budget, *, target='a
                     {'stage': 'publication', 'record': key, 'error': 'DocumentOperationBusy', 'retryable': True})
                 emit('publication_deferred', record=key, reason='document_busy', retryable=True)
             except Exception as error:
-                from .milli_kitaphana_logging import error_fields
+                from .run_logging import error_fields
                 emit('publication_failed', record=key, **error_fields(error))
                 summary.setdefault('errors', []).append({'stage': 'publication', 'record': key, 'error': type(error).__name__})

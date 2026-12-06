@@ -3,7 +3,7 @@
 import csv
 import os
 
-from .litres_utils import load_index, save_index, get_hash, get_in_workdir
+from .litres_utils import load_index, save_index, get_hash, get_in_workdir, require_runtime
 
 
 REVIEW_TSV = "candidates-review.tsv"
@@ -34,7 +34,7 @@ def export_review():
         writer.writeheader()
         writer.writerows(rows)
 
-    print(f"Exported {len(rows)} candidate(s) to {review_path}")
+    require_runtime().progress.emit('review_exported', candidates=len(rows), path=str(review_path))
 
 
 def sync_review():
@@ -59,8 +59,8 @@ def sync_review():
         updated += 1
 
     save_index('candidates', candidates)
-    print(f"Synced review statuses from {review_path}")
-    print(f"Updated {updated}, unchanged {unchanged}, skipped unknown {skipped_unknown}")
+    require_runtime().progress.emit('review_synced', updated=updated, unchanged=unchanged,
+                                    skipped_unknown=skipped_unknown)
 
 
 def import_accepted():
@@ -89,10 +89,8 @@ def import_accepted():
         imported += 1
 
     save_index('books', books)
-    print(f"Accepted candidates: {accepted}")
-    print(f"Imported {imported} into Postgres")
-    print(f"Skipped existing {skipped_existing}, skipped invalid {skipped_invalid}")
-    print(f"Index contains {len(books)} books")
+    require_runtime().progress.emit('review_imported', accepted=accepted, imported=imported,
+                                    skipped_existing=skipped_existing, skipped_invalid=skipped_invalid)
 
 
 def _review_row(key, candidate):

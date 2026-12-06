@@ -4,7 +4,7 @@ from .runtime_config import option as operational_option
 import contextlib
 from functools import partial
 from html import escape
-import json
+from itertools import count
 import os
 import re
 import shutil
@@ -12,11 +12,10 @@ import unicodedata
 from urllib.parse import urlparse, parse_qs, quote
 
 from .litres_utils import requests
-import typer
 
 
 from .litres_index import _open_reader_url
-from .litres_utils import create_driver, get_in_workdir, get_hash, get_sid
+from .litres_utils import create_driver, get_in_workdir, get_hash, get_sid, require_runtime
 
 PREVIEW_MARKERS = (
     "The end of the free preview",
@@ -42,11 +41,9 @@ def _download_page_descriptions(book, driver=None):
 
     resource_url = _resolve_resource_url(url, driver, prefer_reader=book.get("subscription"), capture=capture)
     book['resource_url'] = resource_url
-    counter = 0
     headers = _headers()
-    while True:
-        file_name = f"{'{:03d}'.format(counter)}.js"
-        counter += 1
+    for counter in require_runtime().progress.track(count(), 'Text fragments downloaded'):
+        file_name = f"{counter:03d}.js"
         output_path = os.path.join(incompleted_dir, file_name)
         if not os.path.exists(output_path):
             file_url = f"{resource_url}{file_name}"
@@ -179,7 +176,6 @@ def textify(item, ctxt, prefix="", suffix=""):
             case 'note':
                 res = textify(item['f'], ctxt, prefix=prefix, suffix=suffix)
                 if not res:
-                    print(f"Skipping an empty note: {json.dumps(item, indent=4, ensure_ascii=False)}")
                     return accumulator
                 if _match := re.match(r'^#+ (\\\*+|\d+)\n(.+)$', res):
                     _f = f"[^{ctxt['footn_counter']}]"
@@ -188,8 +184,7 @@ def textify(item, ctxt, prefix="", suffix=""):
                     footnote_text = _clear_string(_match.group(2)).replace('\n', '').strip()
                     ctxt['f'].append(f"{_f}: {footnote_text}")
                 else:
-                    print(f"Could not extract footer info: `{res}`")
-                    raise typer.Abort()
+                    raise ValueError('Unsupported LitRes footnote format')
             case 'footnote':
                 accumulator += textify(c, ctxt, prefix=prefix, suffix=suffix)
             case ('nobr' | 'br') if c:
@@ -199,8 +194,7 @@ def textify(item, ctxt, prefix="", suffix=""):
             case 'code' if c:
                 accumulator += textify(c, ctxt, prefix='`', suffix='`')
             case _ if c:
-                print(f"Unknown item type: {ty}: {json.dumps(item, indent=4, ensure_ascii=False)}")
-                raise typer.Abort()
+                raise ValueError('Unsupported LitRes text node')
     elif isinstance(item, list):
         if all(isinstance(i, str) for i in item):
             item = [textify(i, ctxt, '', '') for i in item]
@@ -214,8 +208,7 @@ def textify(item, ctxt, prefix="", suffix=""):
     elif isinstance(item, str):
         accumulator += _clear_string(item)
     else:
-        print(f"Item neither list, dict or str: {item}")
-        raise typer.Abort()
+        raise ValueError('Invalid LitRes text node')
     return accumulator
 
 

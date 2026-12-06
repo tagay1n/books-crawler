@@ -21,7 +21,7 @@ Generated UTC slots; weekly sources (milli_kitaphana) are scheduled; other sourc
 | kfu_repository | ingest-kfu-repository.yml | `10 22 6 * *`; `10 22 20 * *` |
 | kfu_shura | ingest-kfu-shura.yml | `27 8 7 * *`; `27 8 21 * *` |
 | kfu_vakyt | ingest-kfu-vakyt.yml | `44 18 7 * *`; `44 18 21 * *` |
-| litres | ingest-litres.yml | `14 5 8 * *`; `14 5 22 * *` |
+| litres | ingest-litres.yml | Manual only |
 | magarif | ingest-magarif.yml | `31 15 8 * *`; `31 15 22 * *` |
 | magarif_vakyt | ingest-magarif-vakyt.yml | `48 1 9 * *`; `48 1 23 * *` |
 | milli_kitaphana | ingest-milli-kitaphana.yml | `17 6 * * 6` |
