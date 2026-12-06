@@ -5,6 +5,7 @@ or implementation file. Do not read every source guide or historical report.
 
 | Task | Entry point |
 | --- | --- |
+| Apply the shared downloader requirements to a source | [Source downloader requirements](source-downloader-requirements.md) |
 | Change an adapter or shared ingestion | [Adapter code map](adapter-development.md) |
 | Run ingestion, configure limits or publish to S3 | [Shared operations](ingestion/operations.md) |
 | Find source scope, access rules and commands | [Source guide index](local-ingestion.md) |
