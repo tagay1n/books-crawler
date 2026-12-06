@@ -268,37 +268,51 @@ def run(settings, source, command, *, recheck=False, session_file=None, log=prin
         publication.configuration(settings)
         return _run_local(settings, source, command, recheck=recheck,
                           log=log, options=options)
+    if source == 'litres':
+        from . import litres_publication
+        publish_artifacts = litres_publication.publish
+    else:
+        publish_artifacts = publication.publish
     remote = command == 'run' or (command == 'publish' and target == 's3')
     if command == 'status':
         data = Repository(source).load_status()
         result = _run_local(settings, source, command, recheck=recheck, session_file=session_file,
                             log=log, options=options, status_data=data)
         result['s3'] = publication.artifact_counts(settings, data, source_directory(settings, source))
+        if source == 'litres':
+            result['publication_counts'] = litres_publication.counts(settings, data)
         return result
     if not remote:
         return _run_local(settings, source, command, recheck=recheck, session_file=session_file, log=log, options=options)
-    publication.configuration(settings)
+    if source == 'litres':
+        litres_publication.configuration(settings)
+    else:
+        publication.configuration(settings)
     directory = source_directory(settings, source)
     upload_budget = None
     if command == 'run':
+        upload_budget = Budget(settings, publication=True)
         with source_lock(directory, source):
             repository = Repository(source)
             data = repository.load()
-            if publication.restore_missing(settings, data, directory):
+            changed = (litres_publication.restore_missing(settings, data, directory) if source == 'litres'
+                       else publication.restore_missing(settings, data, directory))
+            if changed:
                 repository.save(data)
         uploads = dict(errors=[], stops=[])
+        first_checkpoint = True
         def checkpoint(repository, data, record_keys, asset_keys):
-            nonlocal upload_budget
+            nonlocal first_checkpoint
             if data['source'] != source:
                 return
-            if upload_budget is None:
-                upload_budget = Budget(settings, publication=True)
+            if first_checkpoint:
                 # Reconcile any previously pending output at the first commit.
+                first_checkpoint = False
                 record_keys = asset_keys = None
             elif not record_keys and not asset_keys:
                 return
             try:
-                publication.publish(settings, data, directory, lambda: repository.save(data), uploads,
+                publish_artifacts(settings, data, directory, lambda: repository.save(data), uploads,
                                     upload_budget, available_only=True,
                                     record_keys=record_keys, asset_keys=asset_keys)
             except BudgetStop as error:
@@ -316,7 +330,7 @@ def run(settings, source, command, *, recheck=False, session_file=None, log=prin
         repository = Repository(source)
         data = repository.load()
         try:
-            publication.publish(settings, data, directory, lambda: repository.save(data), summary,
+            publish_artifacts(settings, data, directory, lambda: repository.save(data), summary,
                                 upload_budget or Budget(settings, publication=True), available_only=command == 'run')
         except BudgetStop as error:
             summary['stops'].append(str(error))
@@ -325,6 +339,7 @@ def run(settings, source, command, *, recheck=False, session_file=None, log=prin
         summary['discovery'] = data.get('discovery', {})
         if source == 'litres':
             summary['discovery'] = data.get('litres_catalog', {})
+            summary['publication_counts'] = litres_publication.counts(settings, data)
         summary.update(finished_at=now(), state_key='last_run')
         data['last_run'] = summary
         repository.save(data)

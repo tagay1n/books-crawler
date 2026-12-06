@@ -42,12 +42,25 @@ inventories. Repeat import preserves existing records and review decisions. See
 [database migration](../postgres-migration.md) for importing completion evidence
 without local document files.
 
-Explicit legacy targets are Yandex Disk plus monocorpus (`--target yandex`), the
-`yasalma/tt-litres-books` Hugging Face dataset (`hf`), and Markdown media exports
-(`s3-media`). They retain provider-specific credentials and destination-level
-completion tracking; these are separate from shared S3 artifact receipts.
-Yandex uses `sources.litres.yandex.oauth_token`, media exports use
-`sources.litres.s3`, and HF uses its SDK credentials.
+## Backblaze and document registration
+
+Use `database.url` for crawler progress and `sources.litres.database_url` for
+the separate document catalog. Configure the Backblaze endpoint, region and
+credentials under `storage.s3`, with bucket `ttdocs`. Both `run` and
+`publish --target s3` publish complete finalized documents as `<md5>.pdf` or
+`<md5>.md`. The catalog MD5 describes the published bytes. Existing matching
+catalog documents are preserved.
+
+Referenced Markdown images go to public bucket `ttimgs` under
+`litres/<sha256>.<extension>`. The published Markdown uses blank-line-delimited
+HTML figures with stable Backblaze image URLs and captions when supplied.
+Local Markdown retains its relative image links.
+
+The crawler verifies Backblaze objects before registering the document and
+upstream metadata in the catalog. Ingestion PostgreSQL stores retry state and
+upload receipts. Historical completion counts alone do not qualify a file for
+publication. An unverified or missing output can be rebuilt by `run`;
+`publish` uses existing verified outputs or reconciles already uploaded objects.
 
 ## Source-specific limits and evidence
 

@@ -31,7 +31,7 @@ def _get_file_id(book_page_url, driver=None, session=None, driver_provider=None)
     Get file_id from book page url
 
     :param book_page_url:
-    :return: internal file id
+    :return: internal file id and whether it came from the release metadata
     """
     print(f"Getting file id for book page: {book_page_url}")
     if session:
@@ -43,14 +43,14 @@ def _get_file_id(book_page_url, driver=None, session=None, driver_provider=None)
             print(f"Litres rejected direct request; opening reader in browser for file id: {book_page_url}")
             file_id = None
         if file_id:
-            return file_id
+            return file_id, True
     if driver is None:
         if driver_provider:
             driver = driver_provider()
         else:
             with create_driver() as driver:
-                return _get_file_id_from_reader_url(book_page_url, driver)
-    return _get_file_id_from_reader_url(book_page_url, driver)
+                return _get_file_id_from_reader_url(book_page_url, driver), False
+    return _get_file_id_from_reader_url(book_page_url, driver), False
 
 
 def _get_file_id_from_book_page_html(book_page_url, session):

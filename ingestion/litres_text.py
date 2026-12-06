@@ -2,12 +2,13 @@
 from .runtime_config import option as operational_option
 
 import contextlib
+from html import escape
 import json
 import os
 import re
 import shutil
 import unicodedata
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import urlparse, parse_qs, quote
 
 from .litres_utils import requests
 import typer
@@ -166,7 +167,10 @@ def textify(item, ctxt, prefix="", suffix=""):
                             f.write(r.content)
 
                 rel_path = os.path.join('media', item['s'])
-                accumulator += f"![{item['src']}]({rel_path})\n\n"
+                alt = escape(str(item.get('src') or '')).replace(']', '&#93;')
+                caption = escape(str(item.get('caption') or '').strip()).replace('\n', ' ')
+                title = f' "{caption}"' if caption else ''
+                accumulator += f"![{alt}]({quote(rel_path)}{title})\n\n"
             case ("stanza" | "poem") if c:
                 accumulator += textify(c, ctxt, prefix=prefix, suffix='<br>')
             case 'note':

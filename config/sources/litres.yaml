@@ -1,9 +1,20 @@
 extends: ../defaults.yaml
+storage:
+  s3:
+    bucket:
+      env: LITRES_S3_BUCKET
+    endpoint_url:
+      env: LITRES_S3_ENDPOINT_URL
+    region:
+      env: LITRES_S3_REGION
+    prefix: ''
 sources:
   litres:
     archive_url: https://www.litres.ru/new/?art_types=text_book&languages=tt&only_litres_subscription_arts=true
     sid:
       env: LITRES_SID
+    database_url:
+      env: LITRES_CATALOG_DATABASE_URL
     pdf:
       jpeg_quality: 85
       max_width: null
@@ -34,14 +45,10 @@ sources:
         pdf_request_timeout_seconds: 30
         pdf_response_snippet_bytes: 300
         raw_page_dpi: 300
-      litres_upload_books:
-        remote_dir: /НейроТатарлар/kitaplar/_все книги/litres
       litres_consts:
         domain: https://www.litres.ru
         entry_point: https://www.litres.ru/new/?art_types=text_book&languages=tt&only_litres_subscription_arts=true
         total_pages: 18
-      litres_hf:
-        hf_dataset: yasalma/tt-litres-books
       litres_pdf:
         book_attempts: 2
       litres:

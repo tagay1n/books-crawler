@@ -137,6 +137,42 @@ def create_client(settings):
                                   retries={'max_attempts': settings.retry_attempts, 'mode': 'standard'}))
 
 
+def object_info(client, bucket, key, md5, sha256, size, *, allow_legacy_md5=False):
+    """Return verified object metadata, or None for a missing/mismatched object."""
+    from botocore.exceptions import ClientError
+
+    try:
+        info = client.head_object(Bucket=bucket, Key=key)
+    except ClientError as error:
+        if str(error.response['Error']['Code']) in {'404', 'NoSuchKey', 'NotFound'}:
+            return None
+        raise
+    metadata = info.get('Metadata', {})
+    matches = (info['ContentLength'] == size and metadata.get('md5') == md5
+               and (allow_legacy_md5 or metadata.get('sha256') == sha256))
+    if matches:
+        return {'url': f"{client.meta.endpoint_url.rstrip('/')}/{bucket}/{key}",
+                'size': size, 'etag': info.get('ETag'), 'bucket': bucket, 'key': key}
+    return None
+
+
+def verify_or_upload_object(client, bucket, key, path, md5, sha256, size, mime_type,
+                            *, allow_legacy_md5=False, before_upload=None):
+    info = object_info(client, bucket, key, md5, sha256, size,
+                       allow_legacy_md5=allow_legacy_md5)
+    if info is not None:
+        return info
+    if before_upload is not None:
+        before_upload()
+    client.upload_file(str(path), bucket, key, ExtraArgs={
+        'ContentType': mime_type, 'Metadata': {'md5': md5, 'sha256': sha256}})
+    info = object_info(client, bucket, key, md5, sha256, size,
+                       allow_legacy_md5=allow_legacy_md5)
+    if info is None:
+        raise ValueError('S3 upload verification failed')
+    return info
+
+
 def publish(settings, data, directory, save, summary, budget, *, available_only=False,
             record_keys=None, asset_keys=None):
     from botocore.exceptions import ClientError, BotoCoreError

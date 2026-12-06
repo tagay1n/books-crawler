@@ -11,7 +11,7 @@ from .files import file_digests
 from .catalog_operations import DocumentOperationBusy, document_operation
 from .network import BudgetStop
 from .state import now
-from . import milli_kitaphana_catalog as catalog
+from . import catalog_publication as catalog
 
 
 def require_publication_config(config):
@@ -72,22 +72,10 @@ def upload_doc(path_to_pdf, config, is_limited, *, md5=None):
 
 def upload_s3(client, settings, path, md5, sha256, size):
     """Reconcile an interrupted upload with an exact-key HEAD request."""
-    from botocore.exceptions import ClientError
-    bucket, key = settings.s3['bucket'], md5 + '.pdf'
-    matches = False
-    try:
-        info = client.head_object(Bucket=bucket, Key=key)
-        matches = info['ContentLength'] == size and info.get('Metadata', {}).get('md5') == md5
-    except ClientError as error:
-        if str(error.response['Error']['Code']) not in {'404', 'NoSuchKey', 'NotFound'}:
-            raise
-    if not matches:
-        client.upload_file(str(path), bucket, key, ExtraArgs={'ContentType': 'application/pdf', 'Metadata': {'md5': md5, 'sha256': sha256}})
-    info = client.head_object(Bucket=bucket, Key=key)
-    if info['ContentLength'] != size or info.get('Metadata', {}).get('md5') != md5:
-        raise ValueError('S3 upload verification failed')
-    return {'url': f"{client.meta.endpoint_url.rstrip('/')}/{bucket}/{key}", 'size': size,
-            'etag': info.get('ETag'), 'bucket': bucket, 'key': key}
+    from .publication import verify_or_upload_object
+
+    return verify_or_upload_object(client, settings.s3['bucket'], md5 + '.pdf', path,
+                                   md5, sha256, size, 'application/pdf', allow_legacy_md5=True)
 
 
 def publish_books(settings, data, directory, save, summary, budget, *, target='all', log=None, record_keys=None):

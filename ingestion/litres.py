@@ -169,7 +169,7 @@ def acquire(runtime, items, recheck):
                     shutil.rmtree(runtime.directory / 'images' / str(book.get('file_id', 'missing')), ignore_errors=True)
                 with utils.create_driver(headless=_get_pdf_browser_headless()) as driver:
                     session = runtime.session()
-                    book['file_id'] = pdf._get_file_id(book['url'], session=session, driver=driver)
+                    book['file_id'], book['full_pdf'] = pdf._get_file_id(book['url'], session=session, driver=driver)
                     book['ext'] = pdf._get_page_extensions(book['file_id'], session=session, driver=driver)
                     pdf.download_page_images(book['file_id'], book['ext'], session=session, driver=driver, book_page_url=book['url'])
                 paths = list((runtime.directory / 'images' / str(book['file_id'])).glob('*.png'))
@@ -269,7 +269,9 @@ def finalize(runtime, items, selected=None):
             if path.stat().st_size > runtime.settings.max_derived_pdf_bytes:
                 path.unlink()
                 raise ValueError('Derived output exceeds configured limit')
-            book['finalized'] = {'path': str(path), 'sha256': file_digests(path)[0], 'fingerprint': fingerprint}
+            book.pop('imported_outputs', None)
+            book['finalized'] = {'path': str(path), 'sha256': file_digests(path)[0], 'fingerprint': fingerprint,
+                                 'complete': book['content_type'] == 'text' or book.get('full_pdf') is True}
             runtime.summary['finalized'] = runtime.summary.get('finalized', 0) + 1
             commit(runtime, {key: book})
     finally:
@@ -383,25 +385,6 @@ def execute(settings, command, *, recheck=False, log=print, options=None, checkp
                     from .litres_metadata import scrap_metadata
                     scrap_metadata()
                     items = books(manifest)
-                if command == 'publish':
-                    eligible = {}
-                    for key, book in items.items():
-                        outputs = list(book.get('imported_outputs', {}).values()) + ([book['finalized']] if book.get('finalized') else [])
-                        if any(Path(v['path']).is_file() and file_digests(Path(v['path']))[0] == v['sha256'] for v in outputs):
-                            eligible[key] = book
-                    if not eligible:
-                        raise ValueError('No verified finalized outputs to publish')
-                    target = runtime.options.target
-                    if target == 'yandex':
-                        from .litres_upload_books import upload_pdfs
-                        upload_pdfs(eligible)
-                    elif target == 'hf':
-                        from .litres_hf import upload_to_hf
-                        upload_to_hf()
-                    else:
-                        from .litres_s3_media import upload_media_to_s3
-                        upload_media_to_s3()
-                    manifest.data.setdefault('publications', {})[target] = {'completed_at': now()}
         except BudgetStop as error:
             summary['stops'].append(str(error))
         except Exception as error:

@@ -74,10 +74,13 @@ improvement. This implementation deliberately adds no intermediate S3 persistenc
 
 Configure repository Actions secrets:
 
-- Sources other than Milli: `DATABASE_URL`, `S3_BUCKET`, `AWS_ACCESS_KEY_ID`,
+- Sources other than Litres and Milli: `DATABASE_URL`, `S3_BUCKET`, `AWS_ACCESS_KEY_ID`,
   `AWS_SECRET_ACCESS_KEY`; optional `AWS_SESSION_TOKEN`.
-- Litres only: `LITRES_SID`. The runner's installed Chrome supports the existing
-  browser helpers. Access challenges/expired credentials remain failures.
+- Litres uses `LITRES_SID`, `DATABASE_URL` for progress, and
+  `LITRES_CATALOG_DATABASE_URL` for document registration. It shares the Backblaze
+  bucket, endpoint and region variables listed for Milli and uses
+  `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and optional `AWS_SESSION_TOKEN`.
+  The key needs access to both `ttdocs` and `ttimgs`.
 - Milli: ten individual secrets: `DATABASE_URL`, `AWS_ACCESS_KEY_ID`,
   `AWS_SECRET_ACCESS_KEY`, `MILLI_KITAPHANA_DATABASE_URL`,
   `MILLI_KITAPHANA_YANDEX_DISK_OAUTH_TOKEN`, `MILLI_KITAPHANA_AES_RAW_KEY`,

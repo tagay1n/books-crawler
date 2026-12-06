@@ -16,6 +16,8 @@ on:
         required: false
       S3_BUCKET:
         required: false
+      LITRES_CATALOG_DATABASE_URL:
+        required: false
       LITRES_SID:
         required: false
       MILLI_KITAPHANA_DATABASE_URL:
@@ -50,6 +52,10 @@ jobs:
       AWS_ENDPOINT_URL_S3: ${{ vars.S3_ENDPOINT_URL }}
       AWS_DEFAULT_REGION: ${{ vars.AWS_DEFAULT_REGION || 'us-east-1' }}
       LITRES_SID: ${{ secrets.LITRES_SID }}
+      LITRES_CATALOG_DATABASE_URL: ${{ secrets.LITRES_CATALOG_DATABASE_URL }}
+      LITRES_S3_BUCKET: ${{ vars.MILLI_KITAPHANA_S3_BUCKET }}
+      LITRES_S3_ENDPOINT_URL: ${{ vars.MILLI_KITAPHANA_S3_ENDPOINT_URL }}
+      LITRES_S3_REGION: ${{ vars.MILLI_KITAPHANA_S3_REGION }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -87,7 +93,10 @@ jobs:
               config_path = prepare_source_config(source, os.environ['RUNNER_TEMP'])
           else:
               config_path = Path(f'config/sources/{source}.yaml')
-              for key in ('DATABASE_URL', 'S3_BUCKET', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY'):
+              required = ['DATABASE_URL', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY']
+              required += (['LITRES_CATALOG_DATABASE_URL', 'LITRES_S3_BUCKET', 'LITRES_S3_ENDPOINT_URL',
+                            'LITRES_S3_REGION'] if source == 'litres' else ['S3_BUCKET'])
+              for key in required:
                   if not os.environ.get(key):
                       raise SystemExit(f'Missing required secret: {key}')
               require_access(load_settings(config_path, source), source)

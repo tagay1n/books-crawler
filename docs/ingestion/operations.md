@@ -290,8 +290,10 @@ progress storage; provider-specific upstream metadata connections remain under
 
 `ingestion/publication.py` projects native source state into
 `PublishableArtifact` values. Extend that projection for new output layouts;
-reuse the transfer implementation. Completed direct documents, assembled PDFs,
-and Markdown with relative media are published; scan inputs, encrypted parts,
+reuse the transfer implementation. Litres uses the document catalog’s MD5 keys and uploads the images for published
+Markdown figures to `ttimgs`; see [Litres publication](litres.md#backblaze-and-document-registration).
+The generic uploader publishes completed direct documents, assembled PDFs,
+and Markdown with relative media; scan inputs, encrypted parts,
 ZIP packages, and temporary files are excluded. Objects have deterministic
 source/content keys and SHA-256 object metadata. PostgreSQL `s3_publications`
 receipts retain destination, provenance and object hashes. Legacy Yandex flags

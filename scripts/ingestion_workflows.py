@@ -79,7 +79,8 @@ def workflow(source, crons, scheduled):
     secrets = ['DATABASE_URL', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY',
                'AWS_SESSION_TOKEN', 'S3_BUCKET']
     if source == 'litres':
-        secrets += ['LITRES_SID']
+        secrets.remove('S3_BUCKET')
+        secrets += ['LITRES_SID', 'LITRES_CATALOG_DATABASE_URL']
     if source == 'milli_kitaphana':
         secrets = ['DATABASE_URL', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY',
                    'MILLI_KITAPHANA_DATABASE_URL', 'MILLI_KITAPHANA_YANDEX_DISK_OAUTH_TOKEN']

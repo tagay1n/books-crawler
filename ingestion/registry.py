@@ -43,7 +43,7 @@ DESCRIPTORS['litres'] = replace(
     commands=('discover', 'download', 'finalize', 'import-state', 'metadata',
               'publish', 'review', 'run', 'status'),
     modes=('catalog', 'candidates', 'all'), formats=('all', 'pdf', 'text'),
-    targets=('s3', 'yandex', 'hf', 's3-media'))
+    targets=('s3',))
 DESCRIPTORS['common_crawl'] = replace(
     DESCRIPTORS['common_crawl'], formats=('all', 'pdf'), targets=('s3', 'yandex'), recheck=False)
 DESCRIPTORS['miras_periodicals'] = replace(DESCRIPTORS['miras_periodicals'], requires_session=True)
