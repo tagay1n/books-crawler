@@ -70,14 +70,32 @@ def assert_ownership(force=True, owner=None):
     if owner:
         connection, backend, checked, mutex = owner
         with mutex:
+            if checked[1]:
+                raise RuntimeError(checked[1])
             try:
                 if not force and time.monotonic() - checked[0] < 1:
                     return
                 if connection.scalar(text('SELECT pg_backend_pid()')) != backend:
-                    raise RuntimeError('Source lock session changed; stop and restart this command')
+                    checked[1] = 'Source lock session changed; stop and restart this command'
+                    raise RuntimeError(checked[1])
                 checked[0] = time.monotonic()
             except SQLAlchemyError:
-                raise RuntimeError('Source lock connection lost; stop and restart this command') from None
+                checked[1] = 'Source lock connection lost; stop and restart this command'
+                raise RuntimeError(checked[1]) from None
+
+
+def _keep_source_lock_alive(owner, stop):
+    """Keep idle lock sessions active during browser waits and local processing."""
+    while not stop.wait(60):
+        with owner[3]:
+            if time.monotonic() - owner[2][0] < 60:
+                continue
+            try:
+                assert_ownership(owner=owner)
+            except RuntimeError:
+                # The next foreground check raises the cached failure. Never
+                # reconnect: a replacement session would not own the old lock.
+                return
 
 
 @contextmanager
@@ -87,15 +105,27 @@ def source_lock(source):
         with engine().connect().execution_options(isolation_level='AUTOCOMMIT') as connection:
             if not connection.scalar(text('SELECT pg_try_advisory_lock(:key)'), {'key': key}):
                 raise RuntimeError('Another command is already writing this source')
-            token = _owner.set((connection, connection.scalar(text('SELECT pg_backend_pid()')), [time.monotonic()], threading.RLock()))
+            owner = (connection, connection.scalar(text('SELECT pg_backend_pid()')),
+                     [time.monotonic(), None], threading.RLock())
+            token = _owner.set(owner)
+            stop = threading.Event()
+            heartbeat = threading.Thread(target=_keep_source_lock_alive, args=(owner, stop),
+                                         name='postgres-source-lock', daemon=True)
+            heartbeat.start()
             try:
                 yield
+                assert_ownership(force=False, owner=owner)
             finally:
+                stop.set()
+                heartbeat.join()
                 _owner.reset(token)
-                try:
-                    connection.execute(text('SELECT pg_advisory_unlock(:key)'), {'key': key})
-                except SQLAlchemyError:
+                if owner[2][1]:
                     connection.invalidate()
+                else:
+                    try:
+                        connection.execute(text('SELECT pg_advisory_unlock(:key)'), {'key': key})
+                    except SQLAlchemyError:
+                        connection.invalidate()
     except SQLAlchemyError:
         raise RuntimeError('Postgres source lock failed (connection details suppressed)') from None
 

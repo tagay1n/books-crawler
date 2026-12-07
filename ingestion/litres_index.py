@@ -185,7 +185,8 @@ def _open_reader_url(url, driver, *, capture=None):
 
     driver.get(url)
     wait = WebDriverWait(driver, operational_option('litres_index', 'reader_wait_seconds'))
-    for attempt in range(operational_option('litres_index', 'reader_click_attempts')):
+    attempts = operational_option('litres_index', 'reader_click_attempts')
+    for attempt in range(attempts):
         try:
             read_button = _find_read_button(wait)
             if capture is not None:
@@ -208,10 +209,10 @@ def _open_reader_url(url, driver, *, capture=None):
             _wait_for_reader_navigation(driver, url, old_handles)
             break
         except StaleElementReferenceException:
-            if attempt == 2:
+            if attempt + 1 == attempts:
                 raise
         except TimeoutException:
-            if attempt == 2:
+            if attempt + 1 == attempts:
                 raise ValueError(f"Could not open Litres reader for {url}")
     return driver.current_url
 
@@ -220,18 +221,23 @@ def _find_read_button(wait):
     from selenium.webdriver.common.by import By
     from selenium.webdriver.support import expected_conditions as EC
 
-    text_button_xpath = (
+    # Prefer full subscription access over the separate free-preview link.
+    selectors = (
+        "//button[contains(normalize-space(.), 'Читать по подписке')]",
+        "//a[contains(@href, '/reader/')] | //a[contains(@href, '/static/or3/view/or.html')]",
+        "//button[normalize-space(.)='Читать' or normalize-space(.)='Read'] | "
         "//*[contains(@class, 'Button_textContainer') and "
-        "(contains(normalize-space(.), 'Читать') or contains(normalize-space(.), 'Read'))]"
+        "(contains(normalize-space(.), 'Читать') or contains(normalize-space(.), 'Read'))]",
     )
-    return wait.until(
-        EC.element_to_be_clickable(
-            (
-                By.XPATH,
-                f"({text_button_xpath} | //a[contains(@href, '/reader/')] | //a[contains(@href, '/static/or3/view/or.html')])[1]",
-            )
-        )
-    )
+
+    def clickable(driver):
+        for selector in selectors:
+            for element in driver.find_elements(By.XPATH, selector):
+                if EC.element_to_be_clickable(element)(driver):
+                    return element
+        return False
+
+    return wait.until(clickable)
 
 
 def _wait_for_reader_navigation(driver, initial_url, old_handles):

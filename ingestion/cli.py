@@ -226,9 +226,12 @@ def metadata(ctx: typer.Context, source: str = typer.Option(..., "--source")):
 
 @app.command()
 def review(ctx: typer.Context, source: str = typer.Option(..., "--source"),
-           action: str = typer.Option(..., "--action", click_type=Choice(REVIEW_ACTIONS))):
-    """Export or sync TSV review decisions, or import accepted candidates."""
-    execute(ctx, "review", source, action=action)
+           action: str = typer.Option(..., "--action", click_type=Choice(REVIEW_ACTIONS)),
+           from_path: Optional[Path] = typer.Option(None, '--from', help='Saved checklist JSON or legacy TSV for sync.')):
+    """Export an HTML checklist, sync saved decisions, or import accepted candidates."""
+    if from_path is not None and action != 'sync':
+        raise typer.BadParameter('--from is only supported with --action sync')
+    execute(ctx, "review", source, action=action, from_path=from_path)
 
 
 @app.command()

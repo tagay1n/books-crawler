@@ -124,7 +124,10 @@ Magarif's URL identities and artifact naming remain unchanged.
 Darul-Kutub uses `__artifacts/ingestion/darul_kutub/`, publication IDs from
 `/books/<id>/`, and original URLs for file identity within each publication.
 
-Each source uses an exclusive Postgres advisory writer lock. `status` reads
+Each source uses an exclusive Postgres advisory writer lock. During browser waits
+or local processing, a background check keeps an idle lock connection active with
+at most one query per minute. Lost lock sessions stop the command; they are never
+silently replaced by a new connection. `status` reads
 recorded database state without contacting source websites or creating files. It reports recorded
 counts, not a new filesystem/integrity audit. Postgres state is committed atomically
 after individual records and completed downloads. Metadata changes append

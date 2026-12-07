@@ -151,6 +151,20 @@ def textify(item, ctxt, prefix="", suffix=""):
                 accumulator += textify(c, ctxt, prefix='*', suffix='*')
             case "strong" if c:
                 accumulator += textify(c, ctxt, prefix='**', suffix='**')
+            case 'strikethrough' if c:
+                accumulator += textify(c, ctxt, prefix='~~', suffix='~~')
+            case 'a' if c:
+                label = textify(c, ctxt)
+                href = item.get('href') or ''
+                if isinstance(href, list) and all(isinstance(part, str) for part in href):
+                    href = ''.join(href)
+                href = href.strip() if isinstance(href, str) else ''
+                if href and urlparse(href).scheme.lower() in {'', 'http', 'https', 'mailto'}:
+                    label = label.replace('[', r'\[').replace(']', r'\]')
+                    destination = quote(href, safe=":/?#@!$&'*,;=+%")
+                    accumulator += f'[{label}]({destination})'
+                else:
+                    accumulator += label
             case "img":
                 image_store_dir = os.path.join(ctxt['workdir'], 'media')
                 os.makedirs(image_store_dir, exist_ok=True)
@@ -173,6 +187,10 @@ def textify(item, ctxt, prefix="", suffix=""):
                 accumulator += f"![{alt}]({quote(rel_path)}{title})\n\n"
             case ("stanza" | "poem") if c:
                 accumulator += textify(c, ctxt, prefix=prefix, suffix='<br>')
+            case 'note' if 'f' not in item and c and item.get('hr'):
+                # Endnotes can refer to a separate comments section already
+                # present in the fragments. Preserve the printed marker there.
+                accumulator += textify(c, ctxt, prefix=prefix, suffix=suffix)
             case 'note':
                 res = textify(item['f'], ctxt, prefix=prefix, suffix=suffix)
                 if not res:

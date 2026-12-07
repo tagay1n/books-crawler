@@ -2,9 +2,11 @@
 from .runtime_config import option as operational_option
 import os
 import re
+import json
+from bs4 import BeautifulSoup
 from urllib.parse import parse_qs, urlparse
 from .litres_utils import requests, create_driver, get_in_workdir, require_runtime
-from .litres_index import _open_reader_url
+from .litres_index import _open_reader_url, _book_id_from_url
 from .litres_browser import (
     _binary_response_details,
     _fetch_pdf_page_with_browser,
@@ -57,8 +59,39 @@ def _get_file_id_from_book_page_html(book_page_url, session, *, capture=None):
     _raise_for_auth_response(details, "Litres rejected current SID while opening book page")
     if capture is not None:
         capture(response.text)
-    match = re.search(r'release_file_id\\?":(\d+)', response.text)
-    return match.group(1) if match else None
+    book_id = _book_id_from_url(book_page_url)
+    # Related audio editions can precede the selected PDF in hydration data.
+    # Only use a release ID from the selected book's own object.
+    for script in BeautifulSoup(response.text, 'html.parser').find_all('script'):
+        for value in _embedded_json_objects(script.get_text()):
+            if str(value.get('id')) == book_id and value.get('release_file_id'):
+                file_id = str(value['release_file_id'])
+                if file_id.isdecimal():
+                    return file_id
+    return None
+
+
+def _embedded_json_objects(value):
+    """Read JSON and encoded hydration strings without executing page scripts."""
+    if isinstance(value, dict):
+        yield value
+        for child in value.values():
+            yield from _embedded_json_objects(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from _embedded_json_objects(child)
+    elif isinstance(value, str):
+        decoder = json.JSONDecoder()
+        position = 0
+        while match := re.search(r'[\[{]', value[position:]):
+            position += match.start()
+            try:
+                parsed, end = decoder.raw_decode(value, position)
+            except json.JSONDecodeError:
+                position += 1
+                continue
+            yield from _embedded_json_objects(parsed)
+            position = end
 
 
 def _get_file_id_from_reader_url(book_page_url, driver, *, capture=None):

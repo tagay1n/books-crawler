@@ -48,11 +48,12 @@ def discover_candidates():
 
     Candidates and their traversal checkpoints are committed together in Postgres.
     """
+    from .litres_candidates import book_identity
     config = _discover_config()
     books = load_index('books')
     candidates = load_index('candidates')
     known_authors = _known_authors(books)
-    existing_urls = {book.get("url") for book in books.values() if book.get("url")}
+    existing_urls = {book_identity(book['url']) for book in books.values() if book.get('url')}
     driver = None
     runtime = RUNTIME.get()
     scan = runtime.manifest.data.setdefault("litres_candidates", {"visited": []}) if runtime else {"visited": []}
@@ -71,6 +72,7 @@ def discover_candidates():
         added = 0
         updated = 0
         skipped_low_score = 0
+        skipped_indexed = 0
         headers = _headers()
         for query in config["search_queries"]:
             pages = range(1, config["max_pages_per_query"] + 1)
@@ -99,6 +101,9 @@ def discover_candidates():
                 cards = runtime.progress.track(parsed_books, 'Candidate cards checked') if runtime else parsed_books
                 for parsed in cards:
                     discovered += 1
+                    if book_identity(parsed.get('url')) in existing_urls:
+                        skipped_indexed += 1
+                        continue
                     details = _enrich_candidate(parsed, headers)
                     score, signals = _score_candidate(details, query, known_authors)
                     if score < config["min_score"]:
@@ -112,7 +117,7 @@ def discover_candidates():
                             "score": score,
                             "signals": signals,
                             "status": status,
-                            "already_indexed": details["url"] in existing_urls,
+                            "already_indexed": book_identity(details['url']) in existing_urls,
                         }
                     )
                     details["sources"] = _merge_sources(
@@ -137,7 +142,8 @@ def discover_candidates():
     save_index('candidates', candidates)
     if runtime:
         runtime.progress.emit('candidates_discovered', cards=discovered, added=added, updated=updated,
-                              below_score=skipped_low_score, candidates=len(candidates))
+                              below_score=skipped_low_score, skipped_indexed=skipped_indexed,
+                              candidates=len(candidates))
 
 
 def _discover_config():

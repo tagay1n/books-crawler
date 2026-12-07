@@ -20,14 +20,15 @@ CHARACTERISTICS = {
 def parse_book_page_metadata(html):
     soup = BeautifulSoup(html, 'html.parser')
     metadata, properties = {}, {}
-    block = soup.select_one('div[class^="CharacteristicsBlock_characteristics__"]')
+    # Prefer the semantic marker; generated CSS prefixes change between releases.
+    block = soup.select_one('[data-testid="book-characteristics__wrapper"]')
+    if block is None:
+        block = soup.find('div', class_=re.compile(r'(?:^|_)characteristics(?:__.*)?$'))
     if block:
-        for characteristic in block.find_all(
-                'div', class_=re.compile(r'CharacteristicsBlock_characteristic__(?!title).+')):
-            heading = characteristic.select_one('div[class^="CharacteristicsBlock_characteristic__title__"]')
-            if not heading:
-                continue
-            label = heading.get_text(strip=True).rstrip(':').strip()
+        for heading in block.find_all(
+                'div', class_=re.compile(r'(?:^|_)characteristic__title(?:__.*)?$')):
+            characteristic = heading.parent
+            label = heading.get_text(' ', strip=True).rstrip(':').strip()
             raw_value = characteristic.get_text(' ', strip=True)
             if label and raw_value:
                 properties[label] = raw_value
@@ -37,10 +38,17 @@ def parse_book_page_metadata(html):
                 metadata[field] = value_text
     if properties:
         metadata['properties_raw'] = properties
-    summary = soup.select_one(
-        'div[class^="BookCard_book__mainInfo__block__"] div[class^="BookCard_truncate__"] p, '
-        '[itemprop="description"]:not(meta)')
-    if summary and (summary_text := summary.get_text(' ', strip=True)):
+    summary = soup.select_one('[data-testid="book__infoAboutBook--wrapper"]')
+    if summary is None:
+        summary = soup.select_one(
+            'div[class^="BookCard_book__mainInfo__block__"] div[class^="BookCard_truncate__"], '
+            '[itemprop="description"]:not(meta)')
+    paragraphs = summary.find_all('p') if summary is not None else []
+    summary_text = '\n\n'.join(p.get_text(' ', strip=True) for p in paragraphs
+                               if p.get_text(' ', strip=True))
+    if not paragraphs and summary is not None and summary.get('itemprop') == 'description':
+        summary_text = summary.get_text(' ', strip=True)
+    if summary_text:
         metadata['summary'] = summary_text
     return metadata
 

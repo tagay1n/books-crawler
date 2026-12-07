@@ -40,6 +40,7 @@ class Runtime:
         self.progress = progress
         self.settings, self.manifest, self.summary = settings, manifest, summary
         self.directory = manifest.directory
+        self.directory.mkdir(parents=True, exist_ok=True)
         self.config = settings.source_options
         self.finalize_during_download = False
         self.budget = Budget(settings)

@@ -20,13 +20,42 @@ Select your operational YAML with `--config`; for example:
 Discovery modes are `catalog`, `candidates` and `all`. Candidate discovery retains
 the provider's language filters and scoring. Review actions are `export`, `sync`
 and `import`; statuses are `candidate`, `accepted`, `rejected` and `maybe`. Only
-accepted candidates are admitted by review import. The review TSV is an explicit
-export; PostgreSQL holds current books, candidates and progress.
+accepted candidates are admitted by review import. Candidate searches skip books
+already in the download index before fetching their detail pages. Previously
+saved candidates remain in PostgreSQL, but indexed books are excluded from review
+exports and skipped during import.
+
+`litres review --action export` writes `candidates-review.html` in the source
+artifact directory. Open it in your browser: the page contains book links,
+authors, and acceptance checkboxes. Undecided books are checked by default;
+previously rejected or deferred books remain unchecked. Check a book to accept
+it or uncheck it to reject it. Saved decisions include every listed candidate.
+Choices persist as browser drafts when local storage is available. Click **Save
+decisions** to download `candidates-review.json`, then sync the downloaded file:
+
+```bash
+.venv/bin/python cli.py litres review --action sync --from ~/Downloads/candidates-review.json
+.venv/bin/python cli.py litres review --action import
+```
+
+Use the actual downloaded filename if your browser adds a suffix. Sync stores
+decisions durably in PostgreSQL; subsequent exports include those statuses.
+Re-exporting does not read browser drafts, so save and sync before switching
+browsers or computers. Legacy TSV decisions can still be synced with an explicit
+`--from path/to/candidates-review.tsv`. With no `--from`, sync looks for
+`candidates-review.json` in the source artifact directory, falling back to the old
+TSV only when no HTML export exists. PostgreSQL holds current books, candidates
+and progress.
 
 Download accepts `--format pdf`, `text` or `all`. PDF inputs are page images; text
-inputs are decoded fragments and media. Finalization verifies recorded input
+inputs are decoded fragments and media. Browser acquisition prefers the full
+subscription reader button over preview links and follows the configured click
+retry count. PDF release file IDs are read from the selected book's own
+structured data, excluding related audio editions. Finalization verifies recorded input
 hashes and builds PDFs or Markdown locally, reporting missing unfinished inputs
 as `awaiting_inputs`. `--recheck` refreshes acquisition inputs.
+Markdown conversion preserves hyperlinks, strikethrough, embedded footnotes,
+and printed endnote references with their separate comments sections.
 
 `run` composes discovery, acquisition, finalization and automatic S3 publication
 under the [shared publication rules](operations.md#s3-publication). LitRes runs
@@ -69,6 +98,11 @@ LitRes extracts book-page details from pages already opened for admitted books
 during discovery and acquisition. This uses the existing HTTP responses and
 browser pages. `litres metadata` still fetches details explicitly for books
 that a normal run skips. Both paths save details in the ingestion database.
+Extraction uses semantic page markers where available and preserves all
+description paragraphs. To backfill existing publications, run `litres metadata`
+followed by `litres publish --target s3`. The metadata command visits all known
+book pages (subject to the item limit); publication fills missing catalog metadata
+rows for eligible publications without reuploading completed documents.
 
 Under the shared per-MD5 lock, a registry hit is recorded as a duplicate
 without another upload. For new documents, the crawler checkpoints verified
