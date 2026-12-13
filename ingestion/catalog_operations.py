@@ -43,6 +43,26 @@ class DocumentOperation:
             raise
 
     @contextmanager
+    def checkpoint(self, save, *mappings):
+        """Undo top-level publication edits if either SQL write or commit fails."""
+        snapshots = [(mapping, mapping.copy()) for mapping in mappings]
+        try:
+            with self.transaction() as connection:
+                yield connection
+                committed = save(connection=connection)
+                assert_ownership()
+        except BaseException:
+            for mapping, original in snapshots:
+                mapping.clear()
+                mapping.update(original)
+            raise
+        committed()
+
+    def save_pending(self, save):
+        with self.checkpoint(save):
+            pass
+
+    @contextmanager
     def transaction(self):
         """Keep catalog reads/writes on the session that owns the storage lock."""
         self._check_session()
@@ -55,14 +75,14 @@ class DocumentOperation:
 
 
 @contextmanager
-def document_operation(database_url, md5):
+def document_operation(md5):
     if not isinstance(md5, str) or re.fullmatch(r'[0-9a-f]{32}', md5) is None:
         raise ValueError('Document MD5 must be lowercase hexadecimal')
     # Manzara uses hashtext(current_schema()) with search_path=monocorpus,public.
     # Our engine defaults to public, so name the shared namespace explicitly.
     parameters = {'identity': f'catalog-document-storage:{md5}'}
     try:
-        with engine(database_url).connect() as connection:
+        with engine().connect() as connection:
             try:
                 backend, locked = connection.execute(text("""
                     SELECT pg_backend_pid(), pg_try_advisory_lock(

@@ -278,6 +278,9 @@ def _run(settings, source, command, *, recheck, session_file, log, options, prog
         from .automation import require_access
         require_access(settings, source)
     target = options.target
+    if source in {'litres', 'milli_kitaphana'} and command in {'run', 'publish'}:
+        from .catalog_publication import require_shared_database
+        require_shared_database()
     if source == 'milli_kitaphana' and command in {'run', 'publish'}:
         # Decide MD5 identity before uploading, then register both destinations.
         publication.configuration(settings)
@@ -330,7 +333,7 @@ def _run(settings, source, command, *, recheck, session_file, log, options, prog
             elif not record_keys and not asset_keys:
                 return
             try:
-                publish_artifacts(settings, data, directory, lambda: repository.save(data), uploads,
+                publish_artifacts(settings, data, directory, lambda **kw: repository.save(data, **kw), uploads,
                                     upload_budget, available_only=True,
                                     record_keys=record_keys, asset_keys=asset_keys)
             except BudgetStop as error:
@@ -354,7 +357,7 @@ def _run(settings, source, command, *, recheck, session_file, log, options, prog
         repository = Repository(source)
         data = repository.load()
         try:
-            publish_artifacts(settings, data, directory, lambda: repository.save(data), summary,
+            publish_artifacts(settings, data, directory, lambda **kw: repository.save(data, **kw), summary,
                                 upload_budget or Budget(settings, publication=True), available_only=command == 'run')
         except BudgetStop as error:
             if str(error) not in summary['stops']:

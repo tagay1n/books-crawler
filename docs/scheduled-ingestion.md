@@ -9,6 +9,10 @@ Common Crawl remains local-only; `ingestion-runner.yml` accepts calls only.
 
 ## Runtime and storage
 
+The runner checks for both ingestion and catalog tables before starting a source.
+Use the same database for all callers. After deploying the shared-database code,
+verify the copies still match and update `DATABASE_URL` before dispatching jobs.
+
 Every caller uses `.github/workflows/ingestion-runner.yml`, a standard
 `ubuntu-latest` runner and a six-hour job timeout. Source concurrency groups use
 `cancel-in-progress: false`; an active source run survives another trigger.
@@ -76,13 +80,13 @@ Configure repository Actions secrets:
 
 - Sources other than Litres and Milli: `DATABASE_URL`, `S3_BUCKET`, `AWS_ACCESS_KEY_ID`,
   `AWS_SECRET_ACCESS_KEY`; optional `AWS_SESSION_TOKEN`.
-- Litres uses `LITRES_SID`, `DATABASE_URL` for progress, and
-  `LITRES_CATALOG_DATABASE_URL` for document registration. It shares the Backblaze
+- Litres uses `LITRES_SID` and `DATABASE_URL` for progress and document
+  registration. It shares the Backblaze
   bucket, endpoint and region variables listed for Milli and uses
   `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and optional `AWS_SESSION_TOKEN`.
   The key needs access to both `ttdocs` and `ttimgs`.
-- Milli: ten individual secrets: `DATABASE_URL`, `AWS_ACCESS_KEY_ID`,
-  `AWS_SECRET_ACCESS_KEY`, `MILLI_KITAPHANA_DATABASE_URL`,
+- Milli uses nine secrets including `DATABASE_URL`, `AWS_ACCESS_KEY_ID`,
+  `AWS_SECRET_ACCESS_KEY`,
   `MILLI_KITAPHANA_YANDEX_DISK_OAUTH_TOKEN`, `MILLI_KITAPHANA_AES_RAW_KEY`,
   `MILLI_KITAPHANA_AES_DEFAULT_IV`, `MILLI_KITAPHANA_AES_SALT`,
   `MILLI_KITAPHANA_PRIV_KEY`, `MILLI_KITAPHANA_SIG_PREFIX`. The five crypto

@@ -54,8 +54,6 @@ sources:
       env: MILLI_KITAPHANA_PRIV_KEY
     sig_prefix:
       env: MILLI_KITAPHANA_SIG_PREFIX
-    database_url:
-      env: MILLI_KITAPHANA_DATABASE_URL
     yandex:
       disk:
         oauth_token:

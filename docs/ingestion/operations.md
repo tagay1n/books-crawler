@@ -288,8 +288,7 @@ storage:
 
 Endpoint is optional for AWS; set the region explicitly. Credentials are read
 from this same YAML, including an optional session token. `database.url` selects
-progress storage; provider-specific upstream metadata connections remain under
-`sources.<source>.database_url`.
+the PostgreSQL database for both ingestion progress and catalog publication.
 
 `ingestion/publication.py` projects native source state into
 `PublishableArtifact` values. Extend that projection for new output layouts;

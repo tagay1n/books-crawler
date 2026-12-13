@@ -119,12 +119,12 @@ Every process reuses an engine per database URL. Defaults: `PG_POOL_SIZE=2`,
 `PG_POOL_TIMEOUT=30` seconds, `PG_CONNECT_TIMEOUT=10` seconds, zero overflow.
 One checked-out session holds the source advisory lock; the other performs short
 transactions. Keep pool size at least two for writers. Separate processes do not
-share pools; Aiven free permits 20 connections in total. Account for other clients
+share pools; The shared server currently permits 20 connections in total. Account for other clients
 before starting concurrent sources. Lock-session identity is checked at saves and
 shared network budget checkpoints; connection loss aborts the command.
 
 Use database status to measure table/index and database sizes; monitor provider
-storage separately because its 1 GB disk also serves WAL and other overhead.
+storage separately because disk space also serves WAL and other overhead.
 There is no automatic history deletion. Grow the plan or explicitly archive data
 if storage becomes insufficient.
 
@@ -157,10 +157,13 @@ function fixes its search path and fully qualifies registry access; public direc
 execution is revoked. The preexisting catalog privacy trigger remains intact.
 
 LitRes and Milli Kitaphana check this registry under the shared per-MD5 catalog
-lock before uploading. The catalog insert and registry entry commit together.
-The separate progress database stores pending hashes and verified upload
-receipts; a retry uses them to reconcile a catalog commit that was followed by
-a failed progress save. Historical registry entries still suppress uploads.
+lock before uploading. Both schemas now use one database. The source lock occupies one session.
+The second session holds the document lock through short transactions for
+pending hashes, verified upload receipts and final registration. No SQL
+transaction spans an upload. Registration, registry insertion, locations,
+available upstream metadata and terminal progress commit together. Only
+after commit does the repository advance its baseline. Retries can still
+reconcile receipts from the former split deployment. Historical registry entries still suppress uploads.
 
 The original baseline import contained 71,755 distinct valid hashes with zero
 missing entries and zero additions on a repeat import. The subsequent move copies
@@ -179,3 +182,11 @@ temporary move script was removed after verification.
 
 The Aiven migration was applied on 2026-11-06. Import counts, backup locations and
 manual verification are in the [verification archive](archive/implementation-verification.md#postgres-migration-verification).
+
+On 2026-12-13 the ingestion schema moved into the existing catalog database.
+All 103 tables (54,371 rows) matched by row count and SHA-256 of ordered
+PostgreSQL COPY output before commit, on a fresh connection and on recheck.
+The old service was retained for rollback. Before switching Actions, compare
+both copies again while writers are idle. If either has advanced, reconcile
+the changes before switching endpoints. Never restore an older snapshot over
+new progress.

@@ -38,12 +38,11 @@ Actions run have not been verified here. See [scheduled operations](../scheduled
 Configuration belongs under `sources.milli_kitaphana` in the selected operational
 YAML. The source command creates a missing private file from the public template;
 `cli.py configure --source milli_kitaphana` also prepares it without running ingestion.
-Existing key names (`priv_key`, `sig_prefix`, `aes`, `yandex.disk`, `database_url`)
+Existing key names (`priv_key`, `sig_prefix`, `aes`, `yandex.disk`)
 are retained. Store all values directly in this complete private file, without
 `extends` or environment references. Binary `priv_key`, `sig_prefix`, and the three
 `aes` values use YAML `!!binary` or `{base64: ENCODED_VALUE}`. Never commit credentials. The optional `limited_database_url` is the read connection for the
-`mark-existing-limited` maintenance command; `database_url` remains the upstream
-metadata insert connection.
+`mark-existing-limited` maintenance command.
 
 `artifact_dir` overrides this source's artifact directory, relative to the YAML.
 Without it, artifacts live under `<artifacts_root>/milli_kitaphana`. This workspace
@@ -216,12 +215,10 @@ local file paths, progress flags and cover images are excluded. The downstream
 Gemini consumer must read this JSON table; the legacy ZIP-only reader in older
 `monocorpus` code is not modified by this change.
 
-Progress and per-destination receipts use `database.url`; the document catalog,
-registry and upstream JSON use `sources.milli_kitaphana.database_url`. Uploads and
-the independent progress database cannot share the catalog transaction. Upload
-receipts are checkpointed as pending work. If catalog commit succeeds but progress
-saving fails, the next run reconciles the catalog locations and metadata, including
-when runner-local PDFs disappeared. Re-uploading after a lost receipt uses the
+Use `database.url` for both schemas. Each verified upload receipt commits as
+pending work. Document registration, locations, registry, upstream JSON and
+terminal progress commit together. Retries can reconcile legacy catalog commits
+even when runner-local PDFs disappeared. Re-uploading after a lost receipt uses the
 same MD5 filename and safely reconciles/replaces the same object.
 
 `publish --target s3` and `publish --target yandex` can stage individual destination
@@ -244,9 +241,8 @@ A read-only upstream schema inspection confirmed
 `payload_json jsonb` columns, insert permission, no user triggers or row security,
 and checks requiring a lowercase 32-character hexadecimal MD5 and a JSON object.
 The primary key is `md5`; publication preserves existing payloads using conflict-ignore insertion.
-Insert planning succeeded over TLS without executing a write. No ingestion
-progress tables were present in that inspected database; configure progress
-storage separately via `database.url` and initialize it explicitly.
+Insert planning succeeded over TLS without executing a write. That inspection preceded
+consolidation of the ingestion and catalog schemas.
 
 The separate progress database was subsequently verified over TLS in a read-only
 transaction: schema version 1, `ingestion.bookkeeping`, and all three

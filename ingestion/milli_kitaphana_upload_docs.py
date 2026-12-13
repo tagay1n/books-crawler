@@ -15,10 +15,10 @@ from . import catalog_publication as catalog
 
 
 def require_publication_config(config):
-    values = [config.get('database_url'), config.get('yandex', {}).get('disk', {}).get('oauth_token'),
+    values = [config.get('yandex', {}).get('disk', {}).get('oauth_token'),
               config.get('yandex', {}).get('disk', {}).get('target_dir')]
     if any(not isinstance(value, str) or not value.strip() or value == '<SET ME>' for value in values):
-        raise ValueError('Configure Milli database_url, yandex.disk.oauth_token and target_dir')
+        raise ValueError('Configure Milli yandex.disk.oauth_token and target_dir')
 
 
 def publication_complete(data, key, sha256):
@@ -78,6 +78,17 @@ def upload_s3(client, settings, path, md5, sha256, size):
                                    md5, sha256, size, 'application/pdf', allow_legacy_md5=True)
 
 
+def _reconcile(operation, steps, item, save, budget=None):
+    with operation.checkpoint(save, steps, item) as connection:
+        status = catalog.document_status(connection, steps)
+        if status != 'new':
+            if budget is not None:
+                budget.start_item()
+            steps.update(status=status, finished_at=now())
+            item['decrypted'] = True
+        return status
+
+
 def publish_books(settings, data, directory, save, summary, budget, *, target='all', log=None, record_keys=None):
     from .publication import PublishableArtifact, create_client, destination, receipt_key
     from .milli_kitaphana_decrypt import _upstream_metadata
@@ -108,16 +119,11 @@ def publish_books(settings, data, directory, save, summary, budget, *, target='a
                 path = Path(output['path'])
                 steps = data.setdefault('publications', {}).setdefault(key, {})
                 if not path.is_file():
-                    # Catalog commit can precede the progress checkpoint and
-                    # loss of runner-local files. Reconcile under the same lock.
+                    # Reconcile legacy split-database commits without local inputs.
                     if steps.get('sha256') == output['sha256'] and steps.get('md5'):
-                        with document_operation(config['database_url'], steps['md5']) as operation:
-                            status = catalog.document_status(operation, steps)
+                        with document_operation(steps['md5']) as operation:
+                            status = _reconcile(operation, steps, item, save, budget)
                             if status != 'new':
-                                budget.start_item()
-                                steps.update(status=status, finished_at=now())
-                                item['decrypted'] = True
-                                save()
                                 counter = 'catalog_reconciled' if status == 'complete' else 'duplicates'
                                 summary[counter] = summary.get(counter, 0) + 1
                                 emit('publication_checkpointed', record=key, md5=steps['md5'], status=steps['status'])
@@ -134,12 +140,9 @@ def publish_books(settings, data, directory, save, summary, budget, *, target='a
                 steps.update(sha256=sha, md5=md5, status='pending')
                 # Recheck identity while holding Manzara's session lock, and
                 # retain it through remote writes, catalog commit and checkpoint.
-                with document_operation(config['database_url'], md5) as operation:
-                    status = catalog.document_status(operation, steps)
+                with document_operation(md5) as operation:
+                    status = _reconcile(operation, steps, item, save)
                     if status != 'new':
-                        steps.update(status=status, finished_at=now())
-                        item['decrypted'] = True
-                        save()
                         counter = 'catalog_reconciled' if status == 'complete' else 'duplicates'
                         summary[counter] = summary.get(counter, 0) + 1
                         emit('publication_checkpointed', record=key, md5=md5, status=steps['status'])
@@ -147,13 +150,11 @@ def publish_books(settings, data, directory, save, summary, budget, *, target='a
                     if output.get('complete') is not True or item.get('downloaded') != 'full':
                         # A nonempty preview does not establish full acquisition.
                         steps['reason'] = 'full_verification_required'
-                        save()
+                        operation.save_pending(save)
                         summary['awaiting_full_verification'] = summary.get('awaiting_full_verification', 0) + 1
                         emit('publication_pending', record=key, reason='full_verification_required')
                         continue
                     steps.pop('reason', None)
-                    # Persist hashes and pending status before any external upload.
-                    save()
                     if client is None:
                         client = create_client(settings)
                         resources.callback(client.close)
@@ -172,7 +173,7 @@ def publish_books(settings, data, directory, save, summary, budget, *, target='a
                             'artifact': artifact.identity, 'provenance': artifact.provenance,
                             'objects': [{'key': steps['s3']['key'], 'sha256': sha, 'size': size}],
                             'completed_at': now()}
-                        save()
+                        operation.save_pending(save)
                         summary['s3_published'] = summary.get('s3_published', 0) + 1
                         emit('upload_checkpointed', record=key, md5=md5, destination='s3')
                     budget.check()
@@ -181,7 +182,7 @@ def publish_books(settings, data, directory, save, summary, budget, *, target='a
                         emit('upload_started', record=key, md5=md5, destination='yandex', size_bytes=size)
                         steps['yandex'] = upload_doc(str(path), config, False, md5=md5)
                         operation.check()
-                        save()
+                        operation.save_pending(save)
                         summary['yandex_published'] = summary.get('yandex_published', 0) + 1
                         emit('upload_checkpointed', record=key, md5=md5, destination='yandex')
                     if not (isinstance(steps.get('s3'), dict) and isinstance(steps.get('yandex'), dict)):
@@ -190,10 +191,10 @@ def publish_books(settings, data, directory, save, summary, budget, *, target='a
                     budget.check()
                     operation.check()
                     emit('catalog_registration_started', record=key, md5=md5)
-                    created, _ = catalog.register_document(operation, steps, metadata)
-                    steps.update(status='complete' if created else 'duplicate', finished_at=now())
-                    item['decrypted'] = True
-                    save()
+                    with operation.checkpoint(save, steps, item) as connection:
+                        created, _ = catalog.register_document(connection, steps, metadata)
+                        steps.update(status='complete' if created else 'duplicate', finished_at=now())
+                        item['decrypted'] = True
                     counter = 'catalog_registered' if created else 'duplicates'
                     summary[counter] = summary.get(counter, 0) + 1
                     if created:

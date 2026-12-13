@@ -41,7 +41,6 @@ def prepare_source_config(source, runner_temp, *, environment=None):
         'region': required('MILLI_KITAPHANA_S3_REGION'), 'prefix': '',
         'access_key_id': required('AWS_ACCESS_KEY_ID'),
         'secret_access_key': required('AWS_SECRET_ACCESS_KEY'), 'session_token': None}
-    options['database_url'] = required('MILLI_KITAPHANA_DATABASE_URL')
     options['yandex']['disk'] = {
         'oauth_token': required('MILLI_KITAPHANA_YANDEX_DISK_OAUTH_TOKEN'),
         'target_dir': required('MILLI_KITAPHANA_YANDEX_DISK_TARGET_DIR')}

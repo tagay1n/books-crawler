@@ -3,7 +3,6 @@ from collections import Counter
 from contextlib import ExitStack
 from copy import deepcopy
 from html import escape, unescape
-import os
 import mimetypes
 from pathlib import Path
 import re
@@ -15,6 +14,7 @@ from sqlalchemy.exc import ArgumentError
 
 from . import catalog_publication as catalog, publication
 from .catalog_operations import DocumentOperationBusy, document_operation
+from .database import engine
 from .files import file_digests
 from .native_records import update_records
 from .network import BudgetStop
@@ -34,18 +34,7 @@ class MissingInputs(ValueError):
 
 def configuration(settings):
     config = publication.configuration(settings)
-    catalog_url = settings.source_options.get('database_url')
-    try:
-        catalog_db = make_url(catalog_url)
-        progress_db = make_url(settings.database.get('url') or (None if settings.file_only else os.getenv('DATABASE_URL')))
-        drivers = {'postgres', 'postgresql', 'postgresql+psycopg'}
-        if catalog_db.drivername not in drivers or progress_db.drivername not in drivers:
-            raise ValueError
-    except Exception:
-        raise ValueError('Configure separate PostgreSQL URLs for database.url and sources.litres.database_url') from None
-    if (catalog_db.host, catalog_db.port or 5432, catalog_db.database) == (
-            progress_db.host, progress_db.port or 5432, progress_db.database):
-        raise ValueError('LitRes catalog and ingestion must use different databases')
+    catalog_url = engine().url
     endpoint = urlsplit(config.get('endpoint_url') or '')
     if endpoint.scheme != 'https' or not endpoint.hostname or not endpoint.hostname.endswith('.backblazeb2.com'):
         raise ValueError('Configure the Backblaze HTTPS endpoint in storage.s3.endpoint_url')
@@ -87,7 +76,7 @@ def _catalog_identity(url):
 def counts(settings, data):
     try:
         target = destination(settings)
-        catalog_url = settings.source_options.get('database_url')
+        catalog_url = engine().url
     except ValueError:
         target, catalog_url = None, None
     states = Counter()
@@ -108,7 +97,7 @@ def restore_missing(settings, data, directory):
         item = _item(record)
         output = _output(item)
         steps = data.get('publications', {}).get(key, {})
-        if _matches(steps, output, target, settings.source_options['database_url']):
+        if _matches(steps, output, target, engine().url):
             if steps['status'] in TERMINAL or (steps.get('objects') and not steps.get('awaiting_inputs')):
                 continue
         needs_full = bool(output and output.get('complete') is not True)
@@ -208,11 +197,21 @@ def _metadata(item):
     return details
 
 
-def _finish(get_client, operation, steps, paths, metadata, budget, save):
-    status = catalog.document_status(operation, steps, require_yandex=False, require_upstream=False)
-    if status != 'new':
-        saved = metadata is not None and catalog.insert_upstream_metadata(operation, metadata)
-        return (status if steps.get('verified_objects') else 'duplicate'), saved
+def _finish(get_client, operation, steps, paths, metadata, budget, save, receipts, artifact, target):
+    def terminal(status):
+        steps.update(status=status, finished_at=now())
+        steps.pop('awaiting_inputs', None)
+        if status == 'complete':
+            receipts[publication.receipt_key(artifact)] = {
+                'destination': target, 'sha256': artifact.sha256, 'record': artifact.record,
+                'artifact': artifact.identity, 'objects': steps['objects'], 'completed_at': now()}
+
+    with operation.checkpoint(save, steps, receipts) as connection:
+        status = catalog.document_status(connection, steps, require_yandex=False, require_upstream=False)
+        if status != 'new':
+            saved = catalog.insert_upstream_metadata(connection, steps['md5'], metadata)
+            terminal(status if steps.get('verified_objects') else 'duplicate')
+            return steps['status'], saved
     client = get_client()
     verified_objects = []
     for info in steps['objects']:
@@ -224,6 +223,7 @@ def _finish(get_client, operation, steps, paths, metadata, budget, save):
             verified = publication.object_info(client, *args, *hashes)
             if verified is None:
                 steps['awaiting_inputs'] = True
+                operation.save_pending(save)
                 return 'pending', False
         else:
             verified = publication.verify_or_upload_object(
@@ -232,19 +232,21 @@ def _finish(get_client, operation, steps, paths, metadata, budget, save):
     steps['verified_objects'] = verified_objects
     steps['s3'] = verified_objects[-1]
     steps.pop('awaiting_inputs', None)
-    save()
+    operation.save_pending(save)
     budget.check()
     operation.check()
-    created, saved = catalog.register_document(
-        operation, steps, metadata, mime_type=steps['objects'][-1]['mime'])
-    if not created and metadata is not None:
-        saved = catalog.insert_upstream_metadata(operation, metadata)
-    return ('complete' if created else 'duplicate'), saved
+    with operation.checkpoint(save, steps, receipts) as connection:
+        created, saved = catalog.register_document(
+            connection, steps, metadata, mime_type=steps['objects'][-1]['mime'])
+        if not created:
+            saved = catalog.insert_upstream_metadata(connection, steps['md5'], metadata)
+        terminal('complete' if created else 'duplicate')
+    return steps['status'], saved
 
 
 def publish(settings, data, directory, save, summary, budget, *, available_only=False,
             record_keys=None, asset_keys=None, progress=None):
-    catalog_url = settings.source_options['database_url']
+    catalog_url = engine().url
     target = destination(settings)
     states = data.setdefault('publications', {})
     keys = data['records'].keys() if record_keys is None else tuple(record_keys)
@@ -260,7 +262,7 @@ def publish(settings, data, directory, save, summary, budget, *, available_only=
     if backfill:
         budget.check()
         try:
-            missing = catalog.missing_upstream_metadata(catalog_url, (states[key]['md5'] for key in backfill))
+            missing = catalog.missing_upstream_metadata(states[key]['md5'] for key in backfill)
         except RuntimeError as error:
             from .run_logging import error_fields
             failure = error_fields(error)
@@ -294,8 +296,10 @@ def publish(settings, data, directory, save, summary, budget, *, available_only=
                 if matches and steps['status'] in TERMINAL:
                     if key in backfill and steps['md5'] in missing:
                         budget.check()
-                        with document_operation(catalog_url, steps['md5']) as operation:
-                            if catalog.insert_upstream_metadata(operation, backfill[key]):
+                        with document_operation(steps['md5']) as operation:
+                            with operation.transaction() as connection:
+                                saved = catalog.insert_upstream_metadata(connection, steps['md5'], backfill[key])
+                            if saved:
                                 summary['upstream_metadata_saved'] = summary.get('upstream_metadata_saved', 0) + 1
                                 missing.discard(steps['md5'])
                     continue
@@ -331,24 +335,15 @@ def publish(settings, data, directory, save, summary, budget, *, available_only=
                                          destination=target, catalog=_catalog_identity(catalog_url),
                                          md5=document['md5'], objects=objects,
                                          s3={'url': f"{target['endpoint_url'].rstrip('/')}/{document['bucket']}/{document['key']}"})
-                    with document_operation(catalog_url, steps['md5']) as operation:
+                    with document_operation(steps['md5']) as operation:
                         states[key] = steps
-                        save()
+                        artifact = publication.PublishableArtifact(
+                            key, output.get('id', output['path']), path, output['sha256'], {})
                         status, metadata_saved = _finish(
-                            get_client, operation, steps, paths, _metadata(item), budget, save)
+                            get_client, operation, steps, paths, _metadata(item), budget, save,
+                            data.setdefault('s3_publications', {}), artifact, target)
                         if metadata_saved:
                             summary['upstream_metadata_saved'] = summary.get('upstream_metadata_saved', 0) + 1
-                        steps['status'] = status
-                        if status in TERMINAL:
-                            steps.pop('awaiting_inputs', None)
-                            steps['finished_at'] = now()
-                        if status == 'complete':
-                            artifact = publication.PublishableArtifact(key, output.get('id', output['path']),
-                                                                      path, output['sha256'], {})
-                            data.setdefault('s3_publications', {})[publication.receipt_key(artifact)] = {
-                                'destination': target, 'sha256': output['sha256'], 'record': key,
-                                'artifact': artifact.identity, 'objects': steps['objects'], 'completed_at': now()}
-                        save()
                         counter = {'complete': 's3_published', 'duplicate': 'duplicates',
                                    'pending': 'awaiting_inputs'}[status]
                         summary[counter] = summary.get(counter, 0) + 1

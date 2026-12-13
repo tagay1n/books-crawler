@@ -1,5 +1,5 @@
 -- Apply in the catalog database, in the same transaction as the initial backfill.
--- The progress database must not own this table.
+-- Keep this table in monocorpus, outside the ingestion schema.
 LOCK TABLE monocorpus.catalog_documents IN SHARE ROW EXCLUSIVE MODE;
 
 CREATE TABLE IF NOT EXISTS monocorpus.downloaded_documents (

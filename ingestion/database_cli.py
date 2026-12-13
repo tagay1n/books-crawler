@@ -166,11 +166,13 @@ def import_command(source: str = typer.Option(...,'--source'), paths: list[Path]
                                     current.setdefault(key,{}).setdefault(name,journal)
                             else:
                                 current.setdefault(key,value)
-                    repository.save(current,connection=conn)
+                    committed = repository.save(current, connection=conn)
                     conn.execute(insert(bookkeeping).values(key=receipt_key,payload={'source':source,'fingerprint':fingerprint,'at':now()}))
                     report['applied'] = True
                 report['database_bytes'] = conn.scalar(text('SELECT pg_database_size(current_database())'))
                 report['source_bytes'] = sum(conn.scalar(text('SELECT pg_total_relation_size(to_regclass(:name))'), {'name':'ingestion.'+source+'_'+suffix}) or 0 for suffix in ('records','assets','state'))
+            if report['applied']:
+                committed()
     typer.echo(json.dumps(report,ensure_ascii=False))
 
 

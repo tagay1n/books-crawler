@@ -82,8 +82,7 @@ without local document files.
 
 ## Backblaze and document registration
 
-Use `database.url` for crawler progress and `sources.litres.database_url` for
-the separate document catalog. Configure the Backblaze endpoint, region and
+Use `database.url` for both progress and the document catalog. Configure the Backblaze endpoint, region and
 credentials under `storage.s3`, with bucket `ttdocs`. Both `run` and
 `publish --target s3` publish complete finalized documents as `<md5>.pdf` or
 `<md5>.md`. The catalog MD5 describes the published bytes. Existing matching
@@ -106,9 +105,9 @@ rows for eligible publications without reuploading completed documents.
 
 Under the shared per-MD5 lock, a registry hit is recorded as a duplicate
 without another upload. For new documents, the crawler checkpoints verified
-Backblaze objects before registering the document and its hash in one catalog
-transaction. A retry can reconcile a completed catalog commit using that
-checkpoint, even if the local file is gone. Older pending checkpoints without
+Backblaze objects before committing the document, hash, available metadata,
+terminal progress and publication receipt in one transaction. A retry can use
+verified objects even if the local file is gone. Older pending checkpoints without
 verified receipts treat a registry hit as a duplicate.
 
 When book-page details are available for a live catalog document, publication

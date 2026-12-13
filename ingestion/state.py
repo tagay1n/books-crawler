@@ -63,8 +63,8 @@ class Manifest:
                 self._assets_by_record.setdefault(owner, set()).add(key)
         return self._assets_by_record
 
-    def save(self):
-        self.repository.save(self.data)
+    def save(self, *, connection=None):
+        return self.repository.save(self.data, connection=connection)
 
     def checkpoint(self):
         self.coordinator(self.repository, self.data)

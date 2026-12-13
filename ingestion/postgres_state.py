@@ -124,7 +124,7 @@ class Repository:
                 'records': record_data, 'assets': asset_data, '_historical_results': history_count}
 
     def save(self, data, connection=None):
-        """Persist changes and return the ordered record and asset upsert keys."""
+        """Return changed keys, or a finalizer for the caller to run after external commit."""
         if self.baseline is None:
             raise RuntimeError('Load repository before saving')
         changes = []
@@ -134,9 +134,9 @@ class Repository:
             changed = {k:v for k,v in current.items() if k not in previous or v != previous[k]}
             removed = previous.keys() - current.keys()
             if changed or removed:
-                changes.append((table, group, changed, removed))
+                changes.append((table, group, copy.deepcopy(changed), removed))
         if not changes:
-            return (), ()
+            return (lambda: ((), ())) if connection is not None else ((), ())
 
         def write(conn):
             for table, group, changed, removed in changes:
@@ -153,13 +153,17 @@ class Repository:
         else:
             assert_ownership(owner=self.owner)
             write(connection)
-        # Preserve detached baselines without copying unchanged histories at every checkpoint.
-        upserted = {}
-        for table, group, changed, removed in changes:
-            previous = self.baseline[group] if group else self.baseline
-            previous.update(copy.deepcopy(changed))
-            for key in removed:
-                del previous[key]
-            if group is not None:
-                upserted[group] = tuple(changed)
-        return upserted.get('records', ()), upserted.get('assets', ())
+
+        def committed():
+            # Preserve detached baselines without copying unchanged histories at every checkpoint.
+            upserted = {}
+            for table, group, changed, removed in changes:
+                previous = self.baseline[group] if group else self.baseline
+                previous.update(changed)
+                for key in removed:
+                    del previous[key]
+                if group is not None:
+                    upserted[group] = tuple(changed)
+            return upserted.get('records', ()), upserted.get('assets', ())
+
+        return committed if connection is not None else committed()

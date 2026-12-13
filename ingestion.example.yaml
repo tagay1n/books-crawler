@@ -190,8 +190,6 @@ sources:
     archive_url: https://www.litres.ru/new/?art_types=text_book&languages=tt&only_litres_subscription_arts=true
     sid:
       env: LITRES_SID
-    database_url:
-      env: LITRES_CATALOG_DATABASE_URL
     pdf:
       jpeg_quality: 85
       max_width: null
@@ -277,8 +275,6 @@ sources:
       env: MILLI_KITAPHANA_PRIV_KEY
     sig_prefix:
       env: MILLI_KITAPHANA_SIG_PREFIX
-    database_url:
-      env: MILLI_KITAPHANA_DATABASE_URL
     yandex:
       disk:
         oauth_token:

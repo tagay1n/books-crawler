@@ -233,8 +233,8 @@ def execute(settings, command, *, recheck=False, log=print, options=None, checkp
             progress.emit('stage_failed', **error_fields(error))
             message = str(error)
             # Local stages do not require publication credentials.
-            values = []
-            for key in ('database_url', 'priv_key'):
+            values = [settings.database.get('url')]
+            for key in ('limited_database_url', 'priv_key'):
                 try:
                     values.append(runtime.config.get(key))
                 except ValueError:

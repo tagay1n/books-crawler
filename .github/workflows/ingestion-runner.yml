@@ -16,11 +16,7 @@ on:
         required: false
       S3_BUCKET:
         required: false
-      LITRES_CATALOG_DATABASE_URL:
-        required: false
       LITRES_SID:
-        required: false
-      MILLI_KITAPHANA_DATABASE_URL:
         required: false
       MILLI_KITAPHANA_YANDEX_DISK_OAUTH_TOKEN:
         required: false
@@ -52,7 +48,6 @@ jobs:
       AWS_ENDPOINT_URL_S3: ${{ vars.S3_ENDPOINT_URL }}
       AWS_DEFAULT_REGION: ${{ vars.AWS_DEFAULT_REGION || 'us-east-1' }}
       LITRES_SID: ${{ secrets.LITRES_SID }}
-      LITRES_CATALOG_DATABASE_URL: ${{ secrets.LITRES_CATALOG_DATABASE_URL }}
       LITRES_S3_BUCKET: ${{ vars.MILLI_KITAPHANA_S3_BUCKET }}
       LITRES_S3_ENDPOINT_URL: ${{ vars.MILLI_KITAPHANA_S3_ENDPOINT_URL }}
       LITRES_S3_REGION: ${{ vars.MILLI_KITAPHANA_S3_REGION }}
@@ -68,7 +63,6 @@ jobs:
       - name: Prepare source access
         env:
           SOURCE_SESSION_JSON: ${{ secrets.SOURCE_SESSION_JSON }}
-          MILLI_KITAPHANA_DATABASE_URL: ${{ secrets.MILLI_KITAPHANA_DATABASE_URL }}
           MILLI_KITAPHANA_YANDEX_DISK_OAUTH_TOKEN: ${{ secrets.MILLI_KITAPHANA_YANDEX_DISK_OAUTH_TOKEN }}
           MILLI_KITAPHANA_AES_RAW_KEY: ${{ secrets.MILLI_KITAPHANA_AES_RAW_KEY }}
           MILLI_KITAPHANA_AES_DEFAULT_IV: ${{ secrets.MILLI_KITAPHANA_AES_DEFAULT_IV }}
@@ -86,6 +80,8 @@ jobs:
           from ingestion.registry import SOURCES
           from ingestion.config import load_settings
           from ingestion.automation import require_access, prepare_source_config
+          from ingestion.catalog_publication import require_shared_database
+          require_shared_database()
           source = os.environ['SOURCE']
           if source not in SOURCES or source == 'common_crawl':
               raise SystemExit('Unsupported automation source')
@@ -94,7 +90,7 @@ jobs:
           else:
               config_path = Path(f'config/sources/{source}.yaml')
               required = ['DATABASE_URL', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY']
-              required += (['LITRES_CATALOG_DATABASE_URL', 'LITRES_S3_BUCKET', 'LITRES_S3_ENDPOINT_URL',
+              required += (['LITRES_S3_BUCKET', 'LITRES_S3_ENDPOINT_URL',
                             'LITRES_S3_REGION'] if source == 'litres' else ['S3_BUCKET'])
               for key in required:
                   if not os.environ.get(key):
